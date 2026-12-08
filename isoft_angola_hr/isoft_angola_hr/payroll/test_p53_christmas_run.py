@@ -308,6 +308,36 @@ class TestConsole(BonusRunFixture):
 		self.assertEqual(row["christmas"], 150000.0)
 		self.assertEqual(row["net"], 150000.0 - row["irt"])
 
+	def export(self, file_format, inputs=None):
+		import base64
+
+		res = api.export_payroll_preview(self.company, None, None, department=self.dept,
+		                                 inputs=frappe.as_json(inputs or {}), file_format=file_format,
+		                                 run_type=christmas.RUN_CHRISTMAS, year=YEAR)
+		return res, base64.b64decode(res["content"])
+
+	def test_the_preview_exports_to_excel_with_the_typed_amounts(self):
+		# HR, December 2026: the bonus preview had no Excel / PDF buttons.
+		import io
+
+		from openpyxl import load_workbook
+
+		res, content = self.export("excel", {self.emp.name: {"christmas": 150000, "reason": "Suspended"}})
+		self.assertEqual(res["filename"], "ChristmasBonusPreview_{0}.xlsx".format(YEAR))
+		sheet = load_workbook(io.BytesIO(content)).active
+		values = [[c.value for c in row] for row in sheet.iter_rows()]
+		self.assertEqual(values[1], ["Employee", "Department", "Basic Salary", "Months",
+		                             "Christmas Bonus", "Reason for change", "IRT", "Net"])
+		mine = [v for v in values if v[0] == self.emp.employee_name][0]
+		row = self.preview({self.emp.name: {"christmas": 150000, "reason": "Suspended"}})[self.emp.name]
+		self.assertEqual(mine[2:], [400000.0, "12/12", 150000.0, "Suspended", row["irt"], row["net"]])
+		self.assertEqual(values[-1][0], "TOTAL")
+
+	def test_the_preview_exports_to_pdf(self):
+		res, content = self.export("pdf")
+		self.assertEqual(res["filename"], "ChristmasBonusPreview_{0}.pdf".format(YEAR))
+		self.assertTrue(content.startswith(b"%PDF"))
+
 	def create(self, christmas_amount=None, reason=None):
 		row = dict(self.preview()[self.emp.name])
 		if christmas_amount is not None:

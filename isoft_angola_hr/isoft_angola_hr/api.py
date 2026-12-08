@@ -1532,11 +1532,18 @@ def create_payroll_from_preview(company, start_date, end_date, rows, posting_dat
 @frappe.whitelist()
 def export_payroll_preview(company, start_date, end_date, department=None, branch=None,
                            designation=None, inputs=None, validate_attendance=0,
-                           based_on_timesheet=0, file_format="excel"):
+                           based_on_timesheet=0, file_format="excel", run_type=None, year=None):
 	"""Export the payroll preview (recomputed with the same filters/inputs) as a formatted
-	.xlsx or .pdf. Returns {filename, mime, content} (content is base64) for client download."""
+	.xlsx or .pdf. Returns {filename, mime, content} (content is base64) for client download.
+
+	run_type "Christmas Bonus": the bonus run's preview of ``year`` instead."""
 	_guard(perms.PAYROLL_PREVIEW)
 	import base64
+
+	from isoft_angola_hr.isoft_angola_hr.payroll import christmas
+	if run_type == christmas.RUN_CHRISTMAS:
+		return _export_bonus_preview(company, year, department, branch, designation, inputs,
+		                             file_format)
 
 	rows = payroll_preview(company, start_date, end_date, department, branch, designation,
 	                       inputs, validate_attendance, based_on_timesheet)
@@ -1588,6 +1595,68 @@ def export_payroll_preview(company, start_date, end_date, department=None, branc
 			total_row.append("TOTAL" if i == 0 else (flt(totals[k], 2) if m else ""))
 		data.append(total_row)
 		content = make_xlsx(data, "Payroll Preview").getvalue()
+		mime, ext = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
+
+	return {"filename": "{0}.{1}".format(fname, ext), "mime": mime,
+	        "content": base64.b64encode(content).decode()}
+
+
+#: The Christmas bonus preview's columns, as the screen shows them: (label, key, money).
+BONUS_EXPORT_COLUMNS = (
+	("Employee", "employee_name", False),
+	("Department", "department", False),
+	("Basic Salary", "base", True),
+	("Months", "months", False),
+	("Christmas Bonus", "christmas", True),
+	("Reason for change", "override_reason", False),
+	("IRT", "irt", True),
+	("Net", "net", True),
+)
+
+
+def _export_bonus_preview(company, year, department, branch, designation, inputs, file_format):
+	"""The Christmas bonus preview as .xlsx or .pdf: the employees due a bonus, with the
+	amounts HR typed (``inputs``), exactly as payroll_preview computes them for the screen.
+	Employees not due one, or blocked by missing data, are listed on the screen with the
+	reason and are not part of the export."""
+	import base64
+
+	from isoft_angola_hr.isoft_angola_hr.payroll import christmas
+
+	rows = [r for r in payroll_preview(company, None, None, department, branch, designation,
+	                                   inputs, run_type=christmas.RUN_CHRISTMAS, year=year)
+	        if not r.get("blocked") and not r.get("excluded")]
+	currency = frappe.db.get_single_value("Isoft HR Settings", "currency") or "AOA"
+	cols = list(BONUS_EXPORT_COLUMNS)
+
+	def cell(r, key):
+		if key == "months":
+			return "{0}/12".format(cint(r.get("months")))
+		if key in ("employee_name", "department", "override_reason"):
+			return r.get(key) or ""
+		return flt(r.get(key), 2)
+
+	totals = {k: sum(flt(r.get(k)) for r in rows) for (_l, k, m) in cols if m}
+	period = _("Christmas Bonus {0}").format(cint(year))
+	fname = "ChristmasBonusPreview_{0}".format(cint(year))
+
+	if file_format == "pdf":
+		from isoft_angola_hr.isoft_angola_hr.services import payroll_print
+
+		content, _plan = payroll_print.build(
+			columns=cols, rows=rows, totals=totals, value_of=cell,
+			money=lambda v: frappe.utils.fmt_money(flt(v), currency=currency),
+			company=company, period_label=period,
+			flag_of=lambda r: "already" if r.get("already") else "")
+		mime, ext = "application/pdf", "pdf"
+	else:
+		from frappe.utils.xlsxutils import make_xlsx
+
+		data = [["{0} — {1}".format(company or "", period)], [_(l) for (l, k, m) in cols]]
+		data += [[cell(r, k) for (l, k, m) in cols] for r in rows]
+		data.append(["TOTAL" if i == 0 else (flt(totals[k], 2) if m else "")
+		             for i, (l, k, m) in enumerate(cols)])
+		content = make_xlsx(data, "Christmas Bonus").getvalue()
 		mime, ext = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"
 
 	return {"filename": "{0}.{1}".format(fname, ext), "mime": mime,

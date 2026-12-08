@@ -4788,6 +4788,8 @@ class AngolaHR {
 				<th>${__("Reason for change")}</th><th class="text-right">IRT</th><th class="text-right">${__("Net")}</th></tr></thead>
 				<tbody>${body}</tbody></table></div>
 			<br><button class="btn btn-default btn-sm pv-recalc"><i class="fa fa-refresh"></i> ${__("Recalculate")}</button>
+			<button class="btn btn-default btn-sm pv-xlsx" style="margin-left:8px;"><i class="fa fa-file-excel-o"></i> ${__("Excel")}</button>
+			<button class="btn btn-default btn-sm pv-pdf" style="margin-left:4px;"><i class="fa fa-file-pdf-o"></i> ${__("PDF")}</button>
 			<button class="btn btn-primary btn-sm pv-create" style="margin-left:8px;"><i class="fa fa-cogs"></i> ${__("Create Christmas Bonus Slips")} (${open.length})</button>`
 		));
 		const collect = () => {
@@ -4806,6 +4808,21 @@ class AngolaHR {
 		};
 		$w.find(".pv-recalc").on("click", () => this.runBonusPreview(collect().inputs));
 		$w.find(".pv-bonus").on("change", () => this.runBonusPreview(collect().inputs));
+		// Same export as the salary preview, for the bonus run: the server recomputes the
+		// rows with the amounts typed here (api._export_bonus_preview).
+		const doExport = (fmt) => {
+			const f = this.peFilters();
+			frappe.dom.freeze(__("Exporting..."));
+			this.call("export_payroll_preview", {
+				company: f.company, start_date: null, end_date: null, department: f.department,
+				branch: f.branch, designation: f.designation, run_type: f.run_type, year: f.year,
+				inputs: JSON.stringify(collect().inputs), file_format: fmt,
+			})
+				.then((res) => { frappe.dom.unfreeze(); this._downloadB64(res); })
+				.catch(() => frappe.dom.unfreeze());
+		};
+		$w.find(".pv-xlsx").on("click", () => doExport("excel"));
+		$w.find(".pv-pdf").on("click", () => doExport("pdf"));
 		$w.find(".pv-create").on("click", () => {
 			const f = this.peFilters();
 			const c = collect();
