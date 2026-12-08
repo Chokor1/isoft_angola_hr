@@ -131,6 +131,9 @@ override_doctype_class = {
 	# Saves the linked user and the leave/expense approvers only when they actually change:
 	# ERPNext re-saved them on every Employee save, as whoever edited the employee.
 	"Employee": "isoft_angola_hr.isoft_angola_hr.employee_override.IsoftEmployee",
+	# Leave may cross from one yearly allocation into the next (Férias 28-12 → 05-01) when
+	# each year's part fits that year's balance; ERPNext refused any such request.
+	"Leave Application": "isoft_angola_hr.isoft_angola_hr.leave_application_override.IsoftLeaveApplication",
 }
 
 # override_doctype_class = {

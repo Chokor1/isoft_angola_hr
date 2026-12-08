@@ -3081,3 +3081,6 @@
 "IBAN {0}","IBAN {0}"
 "Each employee's own account (Employee → Salary Advance Account).","Conta própria de cada funcionário (Funcionário → Conta de Adiantamentos (Salário))."
 "Per employee","Por funcionário"
+"There is no {0} allocation for {1} covering {2}. Create the {3} allocation first.","Não existe atribuição de {0} para {1} que cubra {2}. Crie primeiro a atribuição de {3}."
+"Leave Allocation Missing","Atribuição de Licença em Falta"
+"Only {0} {1} days left in the {2} allocation; this request uses {3} of them.","Restam apenas {0} dias de {1} na atribuição de {2}; este pedido usa {3} desses dias."

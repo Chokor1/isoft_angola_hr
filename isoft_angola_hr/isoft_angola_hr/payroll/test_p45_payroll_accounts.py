@@ -313,8 +313,10 @@ class TestReadinessAndChecklist(AccountsFixture):
 		self.unmap("CTSSE")
 		items = {i["key"]: i for i in readiness.configuration_status(self.company)}
 		adt, ctsse = items["account:ADT"], items["account:CTSSE"]
-		self.assertFalse(adt["ok"])
-		self.assertEqual(adt["severity"], readiness.BLOCKING)
+		# An empty ADT is not missing: advances go to each employee's own account and the
+		# Settings account is only the fallback (ISOFT, November 2026).
+		self.assertTrue(adt["ok"])
+		self.assertEqual(adt["status"], "Per employee")
 		self.assertIn("Salary Advance", adt["label"])
 		self.assertEqual(adt["required"], "Liability or Asset")
 		self.assertEqual(adt["where"], pa.WHERE_COMPONENTS)
@@ -323,9 +325,9 @@ class TestReadinessAndChecklist(AccountsFixture):
 
 		report = readiness.evaluate(self.company, self.start, self.end)
 		messages = [e["message"] for e in report["exceptions"] if e["code"] == "EXC-006"]
-		self.assertTrue(any("Salary Advance" in m and "Liability or Asset" in m and
-		                    "Account per Component" in m and m.startswith("BLOCKING") for m in messages), messages)
-		self.assertTrue(any("Employer INSS" in m and "Expense" in m for m in messages), messages)
+		self.assertFalse(any("Salary Advance" in m for m in messages), messages)
+		self.assertTrue(any("Employer INSS" in m and "Expense" in m and "Account per Component" in m
+		                    and m.startswith("BLOCKING") for m in messages), messages)
 
 	def test_submission_for_approval_is_blocked_but_calculation_is_not(self):
 		self.unmap("CTSSE")
