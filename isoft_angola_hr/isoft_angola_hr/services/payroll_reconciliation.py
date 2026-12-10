@@ -79,17 +79,34 @@ def reconcile(entry):
 	     totals["net"], sum(_gl_balance(accrual_vouchers, a, "credit") for a in payables),
 	     _("Every net salary must appear as a credit to the payable account."))
 
-	line("employee_inss", _("Employee INSS vs INSS liability"),
-	     totals["employee_inss"], _gl_balance(accrual_vouchers, accounts.get("CTSS3"), "credit"))
-
-	line("employer_inss", _("Employer INSS vs employer INSS liability"),
-	     totals["employer_inss"], _gl_balance(accrual_vouchers, accounts.get("CTSSP"), "credit"))
+	# Liabilities. Finance may book several on one account (ITEC, November 2026: employee
+	# and employer INSS both on 34921); the account then holds their sum, so they are
+	# compared together, once, instead of each against the whole balance.
+	liabilities = (
+		("employee_inss", _("Employee INSS"), totals["employee_inss"], "CTSS3"),
+		("employer_inss", _("Employer INSS"), totals["employer_inss"], "CTSSP"),
+		("irt", _("IRT"), totals["irt"], "IRT"),
+	)
+	single_labels = {"employee_inss": _("Employee INSS vs INSS liability"),
+	                 "employer_inss": _("Employer INSS vs employer INSS liability"),
+	                 "irt": _("IRT vs IRT liability")}
+	groups = {}
+	for key, label, expected, abbr in liabilities:
+		groups.setdefault(accounts.get(abbr) or ("unmapped:" + abbr), []).append((key, label, expected))
+	for account, members in groups.items():
+		mapped = account if not account.startswith("unmapped:") else None
+		actual = _gl_balance(accrual_vouchers, mapped, "credit")
+		if len(members) == 1:
+			key, label, expected = members[0]
+			line(key, single_labels[key], expected, actual)
+		else:
+			line("+".join(m[0] for m in members),
+			     _("{0} vs their shared liability {1}").format(" + ".join(m[1] for m in members), mapped),
+			     sum(flt(m[2]) for m in members), actual,
+			     _("These amounts are booked on the same account, so they are compared together."))
 
 	line("employer_inss_expense", _("Employer INSS vs employer INSS expense"),
 	     totals["employer_inss"], _gl_balance(accrual_vouchers, accounts.get("CTSSE"), "debit"))
-
-	line("irt", _("IRT vs IRT liability"),
-	     totals["irt"], _gl_balance(accrual_vouchers, accounts.get("IRT"), "credit"))
 
 	line("payment", _("Net payroll vs Payroll Payable settled"),
 	     totals["net"], sum(_gl_balance(payment_vouchers, a, "debit") for a in payables),

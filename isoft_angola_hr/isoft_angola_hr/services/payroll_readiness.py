@@ -85,8 +85,11 @@ def _account_exists(name):
 	return bool(name) and bool(frappe.db.exists("Account", name))
 
 
-def configuration_status(company, on_date=None):
+def configuration_status(company, on_date=None, employees=None):
 	"""Every configuration item payroll actually reads, and whether it is usable.
+
+	``employees`` scopes the per-employee items (the Settings payable is needed only by
+	employees without their own) to a run; without it, the company's active employees.
 
 	"Configured" means the value is set AND the record it points at exists — a Link to a
 	deleted account used to read as configured right up to the moment posting failed.
@@ -105,9 +108,19 @@ def configuration_status(company, on_date=None):
 
 	from isoft_angola_hr.isoft_angola_hr.services import payroll_accounts as pa
 
-	add("payroll_payable_account", _("Payroll Payable Account"), s.get("payroll_payable_account"),
-	    _account_exists(s.get("payroll_payable_account")),
-	    _("Required to post the payroll accrual."), required=_("Liability"), where=pa.WHERE_PAYABLE)
+	if pa.payable_is_per_employee(company, s, employees):
+		# Net pay goes to each employee's own 361 account; the Settings account is only
+		# the fallback, and every active employee has their own.
+		add("payroll_payable_account", _("Payroll Payable Account"), None, True,
+		    _("Each employee's own account (Employee → Payroll Payable Account)."),
+		    required=_("Liability"), where=pa.WHERE_PAYABLE)
+		items[-1]["status"] = _("Per employee")
+	else:
+		add("payroll_payable_account", _("Payroll Payable Account"), s.get("payroll_payable_account"),
+		    _account_exists(s.get("payroll_payable_account")),
+		    pa._without_own_payable_reason(company, s, employees)
+		    or _("Required to post the payroll accrual."),
+		    required=_("Liability"), where=pa.WHERE_PAYABLE)
 	add("salary_payment_account", _("Salary Payment Account (Bank/Cash)"),
 	    s.get("salary_payment_account"), _account_exists(s.get("salary_payment_account")),
 	    _("Required to post the salary payment."), required=_("Asset or Liability"), where=pa.WHERE_BANK)
@@ -361,7 +374,7 @@ def evaluate(company, start_date, end_date, department=None, branch=None, design
 	settings = engine.get_settings()
 	threshold = flt(settings.get("variance_threshold_percent")) or DEFAULT_VARIANCE_THRESHOLD
 
-	config = configuration_status(company, on_date=end)
+	config = configuration_status(company, on_date=end, employees=employees)
 	config_blocking = [c for c in config if not c["ok"] and c["severity"] == BLOCKING]
 
 	employees = _eligible_employees(company, start, end, department, branch, designation,
@@ -670,8 +683,10 @@ def assert_ready_to_submit(entry):
 				len(negative), ", ".join((r["employee_name"] or r["employee"]) for r in negative[:8])),
 			title=_("Payroll Blocked"))
 
-	config_blocking = [c for c in configuration_status(entry.company, on_date=entry.end_date)
-	                   if not c["ok"] and c["severity"] == BLOCKING]
+	config_blocking = [c for c in configuration_status(
+		entry.company, on_date=entry.end_date,
+		employees=[r["employee"] for r in rows if r.get("employee")] or None)
+		if not c["ok"] and c["severity"] == BLOCKING]
 	if config_blocking:
 		frappe.throw(
 			_("Payroll configuration is incomplete: {0}. Fix it in Isoft HR Settings before "

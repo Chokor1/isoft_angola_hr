@@ -92,13 +92,25 @@ def account_checks(company, settings=None):
 			              owner=owner, action=_("Account {0} {1}.").format(account, ", ".join(problems)))
 		return _check(key, label, READY, current=account, owner=owner)
 
-	for comp in engine.journal_components():
-		out.append(account_row(
-			"account:" + comp["abbr"], _("Account — {0}").format(comp["component"]),
-			mapped.get(comp["abbr"]), EXPECTED_ROOT_TYPE.get(kinds.get(comp["abbr"]))))
+	from isoft_angola_hr.isoft_angola_hr.services import payroll_accounts as pa
 
-	out.append(account_row("payroll_payable_account", _("Payroll Payable Account"),
-	                       s.get("payroll_payable_account"), ("Liability",)))
+	def per_employee(key, label, required):
+		# the Settings account is only the fallback for employees without their own
+		return _check(key, label, READY, current=_("Per employee"), required=required, owner=FINANCE)
+
+	for comp in engine.journal_components():
+		label = _("Account — {0}").format(comp["component"])
+		expected = EXPECTED_ROOT_TYPE.get(kinds.get(comp["abbr"]))
+		if comp["abbr"] in pa.OPTIONAL_MAPPINGS and not mapped.get(comp["abbr"]):
+			out.append(per_employee("account:" + comp["abbr"], label, _(" or ").join(expected or [])))
+			continue
+		out.append(account_row("account:" + comp["abbr"], label, mapped.get(comp["abbr"]), expected))
+
+	if pa.payable_is_per_employee(company, s):
+		out.append(per_employee("payroll_payable_account", _("Payroll Payable Account"), _("Liability")))
+	else:
+		out.append(account_row("payroll_payable_account", _("Payroll Payable Account"),
+		                       s.get("payroll_payable_account"), ("Liability",)))
 	out.append(account_row("salary_payment_account", _("Salary Payment Account (Bank/Cash)"),
 	                       s.get("salary_payment_account"), ("Asset", "Liability")))
 

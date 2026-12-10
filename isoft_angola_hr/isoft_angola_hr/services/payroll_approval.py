@@ -76,7 +76,8 @@ def approval_blockers(entry, readiness_report=None):
 				                    problem["where"])))
 
 	# 2. the whole catalogue ---------------------------------------------------
-	checklist = {i["key"]: i for i in pa.finance_checklist(company, settings, include_readiness=False)}
+	checklist = {i["key"]: i for i in pa.finance_checklist(company, settings, entry=entry,
+	                                                     include_readiness=False)}
 	for reason in checklist["components"]["reasons"]:
 		if reason not in seen:
 			seen.add(reason)

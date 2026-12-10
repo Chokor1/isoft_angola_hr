@@ -5141,7 +5141,7 @@ class AngolaHR {
 				const missing = accounts.filter((i) => !i.ok);
 				const rowsHtml = accounts.map((i) =>
 					`<tr><td>${esc(i.label.replace(/^Account — /, ""))}</td>
-					<td>${i.ok ? esc(i.value) : `<span class="text-danger">${__("not configured")}</span>`}</td>
+					<td>${i.ok ? esc(i.value || i.status) : `<span class="text-danger">${__("not configured")}</span>`}</td>
 					</tr>`).join("");
 
 				// §8 — a missing account stops the attempt. Posting would fail on the

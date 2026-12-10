@@ -173,6 +173,53 @@ def advance_account(employee, mapping):
 	return own or mapping.get("ADT")
 
 
+def payable_account(employee, settings):
+	"""The account an employee's net pay is booked on: their own Payroll Payable account
+	(Employee.custom_payroll_payable_account — one per employee under 361), else the
+	Settings one."""
+	own = None
+	if employee and frappe.get_meta("Employee").has_field("custom_payroll_payable_account"):
+		own = frappe.db.get_value("Employee", employee, "custom_payroll_payable_account")
+	return own or settings.get("payroll_payable_account")
+
+
+def employees_without_own_payable(company, employees=None):
+	"""Employees with no Payroll Payable account of their own: those listed, else the
+	active employees of ``company``. They are the ones that need the Settings account."""
+	if employees is not None:
+		employees = [e for e in employees if e]
+		if not employees:
+			return []
+		filters = [["name", "in", employees]]
+	else:
+		filters = [["status", "=", "Active"]]
+		if company:
+			filters.append(["company", "=", company])
+	if frappe.get_meta("Employee").has_field("custom_payroll_payable_account"):
+		filters.append(["custom_payroll_payable_account", "is", "not set"])
+	return [r[0] for r in frappe.get_all("Employee", filters=filters, fields=["name"],
+	                                     order_by="name", as_list=True)]
+
+
+def payable_is_per_employee(company, settings, employees=None):
+	"""True when the Settings payable is empty and nobody needs it: every employee
+	(of the run, else every active employee of the company) has their own."""
+	return not settings.get("payroll_payable_account") and \
+		not employees_without_own_payable(company, employees)
+
+
+def _without_own_payable_reason(company, settings, employees=None):
+	"""For an empty Settings payable: who is missing their own account, in one sentence."""
+	if settings.get("payroll_payable_account"):
+		return None
+	missing = employees_without_own_payable(company, employees)
+	if not missing:
+		return None
+	shown = ", ".join(missing[:10]) + (" …" if len(missing) > 10 else "")
+	return _("Employees without their own Payroll Payable account (Employee → Payroll "
+	         "Payable Account): {0}").format(shown)
+
+
 def components_on(slips):
 	"""The components that will produce accrual lines for these slips, in ledger order."""
 	needed = []
@@ -223,13 +270,10 @@ def accrual_problems(slips, settings=None):
 		if problem:
 			out.append(dict(req, key="account:" + abbr, account=mapping.get(abbr), problem=problem))
 
-	payables = {s.get("payroll_payable_account")}
-	for slip in slips:
-		override = frappe.db.get_value("Employee", slip.get("employee"), "custom_payroll_payable_account") \
-			if frappe.get_meta("Employee").has_field("custom_payroll_payable_account") else None
-		if override:
-			payables.add(override)
-	for account in sorted(a or "" for a in payables):
+	# per employee: their own payable, else the Settings one. The Settings account is
+	# needed only when an employee of these slips has none of their own.
+	payables = {payable_account(slip.get("employee"), s) or "" for slip in slips}
+	for account in sorted(payables):
 		problem = account_problem(account or None, ("Liability",), company, currency)
 		if problem:
 			out.append({
@@ -251,10 +295,7 @@ def payment_problems(slips, settings=None, payment_account=None):
 	currency = _currency(s, company)
 	out = []
 	for slip in slips:
-		payable = None
-		if frappe.get_meta("Employee").has_field("custom_payroll_payable_account"):
-			payable = frappe.db.get_value("Employee", slip.get("employee"), "custom_payroll_payable_account")
-		payable = payable or s.get("payroll_payable_account")
+		payable = payable_account(slip.get("employee"), s)
 		problem = account_problem(payable, ("Liability",), company, currency)
 		if problem and not any(o["key"] == "payroll_payable_account" and o["account"] == payable for o in out):
 			out.append({"key": "payroll_payable_account", "abbr": None,
@@ -346,8 +387,10 @@ def mapping_drift(entry, accrual_vouchers, payment_vouchers=None, settings=None)
 	mapping = _mapping(s)
 	used = voucher_accounts(list(accrual_vouchers or []) + list(payment_vouchers or []))
 
-	posted = [r["name"] for r in wf.slip_rows(entry) if cint(r["docstatus"]) == 1 and r.get("journal_entry")]
+	posted_rows = [r for r in wf.slip_rows(entry) if cint(r["docstatus"]) == 1 and r.get("journal_entry")]
+	posted = [r["name"] for r in posted_rows]
 	needed = []
+	advance_employees = []
 	if posted:
 		placeholders = ", ".join(["%s"] * len(posted))
 		for (abbr,) in frappe.db.sql(
@@ -359,10 +402,28 @@ def mapping_drift(entry, accrual_vouchers, payment_vouchers=None, settings=None)
 		if frappe.db.sql("select 1 from `tabIsoft Salary Slip` where name in ({0}) "
 		                 "and ifnull(ss_employer_amount, 0) > 0 limit 1".format(placeholders), posted):
 			needed += [a for a in ("CTSSE", "CTSSP") if a not in needed]
+		if "ADT" in needed:
+			advance_employees = [e for (e,) in frappe.db.sql(
+				"""select distinct s.employee from `tabIsoft Salary Detail` d
+				join `tabIsoft Salary Slip` s on s.name = d.parent
+				where d.parent in ({0}) and d.abbr = 'ADT' and ifnull(d.amount, 0) != 0
+				and ifnull(d.do_not_include_in_total, 0) = 0""".format(placeholders), posted)]
 	expected = {}
 	for abbr in needed:
+		if abbr == "ADT":
+			continue  # per employee, below
 		expected[mapping.get(abbr)] = abbr
-	expected[s.get("payroll_payable_account")] = "payroll_payable_account"
+	# Net pay and advances are booked per employee (their own account, else the Settings
+	# one), so the accounts today's configuration would use are the per-employee ones.
+	unresolved = []
+	for employee in advance_employees:
+		account = advance_account(employee, mapping)
+		if account:
+			expected[account] = "ADT"
+		else:
+			unresolved.append("ADT")
+	for row in posted_rows:
+		expected[payable_account(row.get("employee"), s)] = "payroll_payable_account"
 	if payment_vouchers:
 		expected[s.get("salary_payment_account")] = "salary_payment_account"
 	expected.pop(None, None)
@@ -370,7 +431,9 @@ def mapping_drift(entry, accrual_vouchers, payment_vouchers=None, settings=None)
 	posted_elsewhere = [{"account": a, **m} for a, m in sorted(used.items()) if a not in expected]
 	mapped_unused = [{"abbr": abbr, "account": account} for account, abbr in sorted(expected.items())
 	                 if account not in used]
-	unmapped = [abbr for abbr in needed if not mapping.get(abbr)]
+	unmapped = [abbr for abbr in needed
+	            if (abbr in unresolved if abbr == "ADT" else not mapping.get(abbr))]
+	unmapped = list(dict.fromkeys(unmapped))
 	return {
 		"drifted": bool(posted_elsewhere or mapped_unused or unmapped),
 		"posted_to_unmapped_accounts": posted_elsewhere,
@@ -559,6 +622,14 @@ def finance_checklist(company, settings=None, entry=None, period=None, readiness
 	currency = _currency(s, company)
 	mapping = _mapping(s)
 	items = []
+	# The Settings payable is only the fallback for employees without their own (361)
+	# account: with every employee of the run (else of the company) carrying one, an
+	# empty Settings payable is not a gap. Anyone left out is still refused at posting.
+	run_employees = [r.get("employee") for r in (entry.get("employees") or [])
+	                 if r.get("employee")] if entry is not None else []
+	run_employees = run_employees or None
+	payable_per_employee = payable_is_per_employee(company, s, run_employees)
+	payable_missing_reason = _without_own_payable_reason(company, s, run_employees)
 
 	def item(key, label, problems, where, reasons=None):
 		items.append({
@@ -595,10 +666,14 @@ def finance_checklist(company, settings=None, entry=None, period=None, readiness
 	for key, field, types, where in (
 			("payroll_payable_account", "payroll_payable_account", ("Liability",), WHERE_PAYABLE),
 			("salary_payment_account", "salary_payment_account", ("Asset", "Liability"), WHERE_BANK)):
+		if key == "payroll_payable_account" and payable_per_employee:
+			continue
 		problem = account_problem(s.get(field), types, company, currency)
 		if problem:
 			all_problems.append("{0}: {1}".format(business_label(key), problem))
 			all_reasons.append(business_message({"key": key, "account": s.get(field)}))
+			if key == "payroll_payable_account" and payable_missing_reason:
+				all_reasons.append(payable_missing_reason)
 	item("mapping_complete", _("Payroll account mapping complete"), all_problems,
 	     WHERE_COMPONENTS, all_reasons)
 
@@ -620,10 +695,18 @@ def finance_checklist(company, settings=None, entry=None, period=None, readiness
 	account_item("advance", _("Salary Advance account configured"), "ADT")
 
 	# 5. payroll payable
-	problem = account_problem(s.get("payroll_payable_account"), ("Liability",), company, currency)
-	item("payable", _("Payroll Payable account configured"), [problem] if problem else [], WHERE_PAYABLE,
-	     [business_message({"key": "payroll_payable_account", "account": s.get("payroll_payable_account")})]
-	     if problem else [])
+	if payable_per_employee:
+		item("payable", _("Payroll Payable account configured"), [], WHERE_PAYABLE)
+		items[-1]["detail"] = _("each employee's own account")
+	else:
+		problem = account_problem(s.get("payroll_payable_account"), ("Liability",), company, currency)
+		reasons = [business_message({"key": "payroll_payable_account",
+		                             "account": s.get("payroll_payable_account")})] if problem else []
+		if problem and payable_missing_reason:
+			reasons.append(payable_missing_reason)
+		item("payable", _("Payroll Payable account configured"),
+		     ["{0} — {1}".format(problem, payable_missing_reason) if payable_missing_reason else problem]
+		     if problem else [], WHERE_PAYABLE, reasons)
 
 	# 6. bank
 	problem = account_problem(s.get("salary_payment_account"), ("Asset", "Liability"), company, currency)

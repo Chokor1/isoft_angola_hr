@@ -3085,3 +3085,7 @@
 "Leave Allocation Missing","Atribuição de Licença em Falta"
 "Only {0} {1} days left in the {2} allocation; this request uses {3} of them.","Restam apenas {0} dias de {1} na atribuição de {2}; este pedido usa {3} desses dias."
 "Christmas Bonus {0}","Subsídio de Natal {0}"
+"Each employee's own account (Employee → Payroll Payable Account).","Conta própria de cada funcionário (Funcionário → Conta a Pagar (Salários))."
+"Employees without their own Payroll Payable account (Employee → Payroll Payable Account): {0}","Funcionários sem conta própria de Salários a Pagar (Funcionário → Conta a Pagar (Salários)): {0}"
+"{0} vs their shared liability {1}","{0} vs o passivo comum {1}"
+"These amounts are booked on the same account, so they are compared together.","Estes valores são lançados na mesma conta, por isso são comparados em conjunto."
