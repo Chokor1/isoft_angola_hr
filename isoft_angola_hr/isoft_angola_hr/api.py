@@ -2356,8 +2356,14 @@ def payroll_action(name, action, reason=None):
 		wf.assert_transition(entry, action)
 		reconciliation.assert_ready_to_close(entry)
 	elif action == wf.CANCEL:
+		# The console's "Cancel Payroll". It used to change only the status and left the
+		# run's salary slips submitted (ITEC IPE-08784, Dec 2026): a cancelled payroll
+		# whose slips still count in the IRT/INSS filings. Same path as
+		# cancel_payroll_entry: the slips are cancelled with the run.
 		wf.assert_transition(entry, action)
 		_assert_payroll_cancellable(entry)
+		_cancel_run_slips(entry)
+		entry.reload()
 
 	status = wf.perform(entry, action, reason=reason)
 	return {"name": entry.name, "status": status,
@@ -2695,6 +2701,20 @@ def cancel_payroll_entry(name):
 	perms.require_company(entry.company)
 	_assert_payroll_cancellable(entry)
 
+	with wf.unlocked():
+		n = _cancel_run_slips(entry)
+		entry.reload()
+		if wf.state_of(entry) != wf.CANCELLED:
+			wf.perform(entry, wf.CANCEL)
+	frappe.db.commit()
+	return n
+
+
+def _cancel_run_slips(entry):
+	"""Cancel the run's submitted salary slips (the ledger must already be clear).
+
+	Also repairs a run cancelled before the slips were cancelled with it: calling
+	cancel_payroll_entry on it again cancels the leftovers."""
 	slips = [frappe.get_doc("Isoft Salary Slip", r.salary_slip) for r in entry.employees
 	         if r.salary_slip and frappe.db.exists("Isoft Salary Slip", r.salary_slip)]
 	# Block if any slip has a posted accrual/payment — remove those first.
@@ -2709,10 +2729,6 @@ def cancel_payroll_entry(name):
 				s.cancel()
 				n += 1
 		entry.db_set("salary_slips_submitted", 0)
-		entry.reload()
-		if wf.state_of(entry) != wf.CANCELLED:
-			wf.perform(entry, wf.CANCEL)
-	frappe.db.commit()
 	return n
 
 

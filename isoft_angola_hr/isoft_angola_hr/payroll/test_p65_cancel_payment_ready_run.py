@@ -67,3 +67,29 @@ class TestCancelPaymentReadyRun(ReadinessFixture):
 			api.cancel_payroll_entry(entry.name)
 		frappe.set_user("Administrator")
 		self.assertIn("live accounting", str(cm.exception))
+
+	def test_the_consoles_cancel_button_cancels_the_slips_too(self):
+		# IPE-08784: "Cancelar Processamento" (payroll_action cancel) marked the run
+		# Cancelled and left its 82 bonus slips submitted.
+		entry = self.payment_ready()
+		frappe.get_doc("Journal Entry", self.accrual(entry)).cancel()
+		rows = wf.slip_rows(entry)
+		frappe.set_user(self.users["finance"])
+		result = api.payroll_action(entry.name, wf.CANCEL, reason="Employees who left were included")
+		frappe.set_user("Administrator")
+		self.assertEqual(result["status"], wf.CANCELLED)
+		self.assertEqual({int(frappe.db.get_value("Isoft Salary Slip", r["name"], "docstatus")) for r in rows}, {2})
+		self.assertEqual(frappe.db.get_value("Isoft Payroll Entry", entry.name, "cancelled_by"),
+		                 self.users["finance"])
+
+	def test_a_run_cancelled_with_live_slips_is_repaired_by_cancel_payroll_entry(self):
+		entry = self.payment_ready()
+		frappe.get_doc("Journal Entry", self.accrual(entry)).cancel()
+		rows = wf.slip_rows(entry)
+		# the state IPE-08784 was left in: Cancelled, slips still submitted
+		frappe.db.set_value("Isoft Payroll Entry", entry.name, "status", wf.CANCELLED, update_modified=False)
+		frappe.set_user(self.users["finance"])
+		self.assertEqual(api.cancel_payroll_entry(entry.name), len(rows))
+		frappe.set_user("Administrator")
+		self.assertEqual({int(frappe.db.get_value("Isoft Salary Slip", r["name"], "docstatus")) for r in rows}, {2})
+		self.assertEqual(frappe.db.get_value("Isoft Payroll Entry", entry.name, "status"), wf.CANCELLED)

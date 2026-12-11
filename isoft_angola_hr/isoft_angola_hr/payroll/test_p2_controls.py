@@ -550,7 +550,8 @@ class TestSalarySlipAmendment(ControlFixture):
 		api.payroll_action(entry.name, wf.CANCEL)
 		frappe.set_user("Administrator")
 		slip.reload()
-		slip.cancel()
+		# cancelling the payroll cancels its slips (it used to leave them submitted)
+		self.assertEqual(slip.docstatus, 2)
 
 		# An amendment stays inside its run: a slip with no Payroll Entry can no longer be
 		# created at all (F-02), and the cancelled run cannot approve it.
