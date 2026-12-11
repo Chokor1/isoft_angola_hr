@@ -46,6 +46,9 @@ doctype_js = {
 	"Isoft Salary Advance": _WORKFLOW_JS,
 	# Not a workflow doctype — the same file also carries the Salary Slip explanation panel.
 	"Isoft Salary Slip": _WORKFLOW_JS,
+	# Cancelling a payroll accrual/payment must not try to cancel the run's salary slips
+	# first (they are locked); the on_cancel hook below unlinks them instead.
+	"Journal Entry": "public/js/journal_entry_payroll.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
