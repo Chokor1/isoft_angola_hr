@@ -79,6 +79,19 @@
   "payment_factor",
   "advance_recovery",
   "advance_deferred",
+  "retroactive_section",
+  "retroactive_pays",
+  "retro_from",
+  "retro_to",
+  "retro_base",
+  "retro_food",
+  "retro_transport",
+  "column_break_retro",
+  "retro_gross",
+  "retro_inss",
+  "retro_irt",
+  "retro_net",
+  "retro_employer_inss",
   "journal_entry",
   "payment_entry",
   "amended_from"
@@ -509,6 +522,103 @@
    "precision": "6"
   },
   {
+   "fieldname": "retroactive_section",
+   "fieldtype": "Section Break",
+   "label": "Retroactive Pay",
+   "collapsible": 1,
+   "depends_on": "retroactive_pays"
+  },
+  {
+   "fieldname": "retroactive_pays",
+   "fieldtype": "Small Text",
+   "label": "Retroactives Paid",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Pending retroactives (Isoft Retroactive Pay) this slip pays, in a block of their own on the receipt."
+  },
+  {
+   "fieldname": "retro_from",
+   "fieldtype": "Date",
+   "label": "Retroactive From",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "retro_to",
+   "fieldtype": "Date",
+   "label": "Retroactive To",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "retro_base",
+   "fieldtype": "Currency",
+   "label": "Retroactive Base",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retro_food",
+   "fieldtype": "Currency",
+   "label": "Retroactive Food Allowance",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retro_transport",
+   "fieldtype": "Currency",
+   "label": "Retroactive Transport Allowance",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_retro",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "retro_gross",
+   "fieldtype": "Currency",
+   "label": "Retroactive Gross",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retro_inss",
+   "fieldtype": "Currency",
+   "label": "Retroactive INSS",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retro_irt",
+   "fieldtype": "Currency",
+   "label": "Retroactive IRT",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retro_net",
+   "fieldtype": "Currency",
+   "label": "Net Retroactive",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "retro_employer_inss",
+   "fieldtype": "Currency",
+   "label": "Retroactive Employer INSS",
+   "no_copy": 1,
+   "options": "currency",
+   "read_only": 1
+  },
+  {
    "fieldname": "journal_entry",
    "fieldtype": "Link",
    "label": "Journal Entry (Accrual)",
@@ -549,7 +659,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-06 09:50:49.457391",
+ "modified": "2026-12-17 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Angola HR",
  "name": "Isoft Salary Slip",

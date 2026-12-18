@@ -26,6 +26,7 @@ whitelisted helpers, and multi-query logic in a template is unreadable and slow.
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, formatdate, get_datetime, get_last_day, getdate
+from isoft_angola_hr.isoft_angola_hr.payroll import engine
 
 # Component codes defined by the payroll engine (payroll/engine.py::COMPONENTS).
 # Mapped to the numeric codes Angolan payroll software conventionally prints. A code is
@@ -48,6 +49,12 @@ COMPONENT_CODES = {
 	# the earlier D30/D40/D60 guesses printed the wrong code against every deduction.
 	"CTSS3": "D01",  # Segurança Social 3% (trabalhador)
 	"ADT": "D40",  # Regularização - Adiantamento
+	# Retroactive pay (services/retroactive.py): the back pay of the same rubrics, printed
+	# in a block of its own, so it carries their codes.
+	"RSB": "R101",
+	"RSA": "R201",
+	"RST": "R204",
+	"RSS": "D01",
 	# IRT deliberately has no entry: the reference receipt carries no IRT line, so its
 	# printed code is unconfirmed. Until it is, the row falls back to the abbreviation
 	# "IRT", which is legible, rather than to an invented number.
@@ -85,6 +92,16 @@ COMPONENT_LABELS = {
 	"ADT": "Salary Advance",
 }
 
+#: Descriptions of the retroactive block's lines (HR, December 2026). Kept apart from
+#: COMPONENT_LABELS, whose translations are the engine's stored names: these follow HR's
+#: receipt instead. The base line is built with its period in ``_lines``.
+RETRO_LABELS = {
+	"RSA": "Retroactive food allowance",
+	"RST": "Retroactive transport allowance",
+	"RSS": "INSS",
+	"RIRT": "IRT",
+}
+
 #: The two copies printed back to back, in order. ``label`` is a msgid, translated when
 #: the template renders it — never here, and never at import.
 COPIES = (
@@ -108,7 +125,9 @@ TAXABLE_INCOME_ABBR = "TI"
 def _code_for(abbr):
 	"""Printed "Código" for a component. Falls back to the stored abbreviation."""
 	abbr = (abbr or "").strip()
-	return COMPONENT_CODES.get(abbr) or abbr
+	# a retroactive line prints the code of the rubric it is the back pay of (RIRT → IRT)
+	return COMPONENT_CODES.get(abbr) or COMPONENT_CODES.get(engine.account_abbr(abbr)) \
+		or engine.account_abbr(abbr)
 
 
 def _company_info(company):
@@ -411,6 +430,7 @@ def _lines(doc):
 	"Total Remun." in the Retenção IRT box.
 	"""
 	earnings, deductions, memos = [], [], []
+	retro = []
 
 	for side, rows in (("earning", doc.get("earnings")), ("deduction", doc.get("deductions"))):
 		for row in rows or []:
@@ -432,6 +452,19 @@ def _lines(doc):
 				# a partial year: "Subsídio de Natal - 8/12"
 				line["label"] = _("Christmas Bonus - {0}/12", context=TRANSLATION_CONTEXT).format(
 					cint(doc.get("natal_months")))
+			if abbr in RETRO_LABELS:
+				line["label"] = _(RETRO_LABELS[abbr], context=TRANSLATION_CONTEXT)
+			if abbr == "RSB":
+				# "Total retroactive base (01-01-2026 to 30-11-2026)"
+				line["label"] = _("Total retroactive base ({0} to {1})",
+				                  context=TRANSLATION_CONTEXT).format(
+					frappe.utils.formatdate(doc.get("retro_from")),
+					frappe.utils.formatdate(doc.get("retro_to")))
+			if abbr in engine.RETRO_ABBRS:
+				# the retroactive block: paid with the salary, printed apart from it
+				line["side"] = side
+				retro.append(line)
+				continue
 			if cint(row.get("do_not_include_in_total")):
 				if abbr == TAXABLE_INCOME_ABBR:
 					continue
@@ -442,7 +475,7 @@ def _lines(doc):
 			else:
 				deductions.append(line)
 
-	return earnings, deductions, memos
+	return earnings, deductions, memos, retro
 
 
 def _component_amount(rows, abbr):
@@ -632,14 +665,23 @@ def get_context(doc):
 	# When a document object is passed the print pipeline has already enforced access;
 	# re-checking here would break legitimate system-context rendering (scheduled emails).
 
-	earnings, deductions, memos = _lines(doc)
+	earnings, deductions, memos, retro_lines = _lines(doc)
 
 	total_earnings = flt(sum(r["amount"] for r in earnings))
 	total_deductions = flt(sum(r["amount"] for r in deductions))
 
-	gross = flt(doc.get("gross_pay"))
-	total_deduction = flt(doc.get("total_deduction"))
-	net = flt(doc.get("net_pay"))
+	# Retroactive pay rides on the slip's totals (the bank pays net_pay); the receipt
+	# prints the salary on its own and the retroactive in a block below it (HR, Dec 2026).
+	retro_gross = flt(sum(r["amount"] for r in retro_lines if r["side"] == "earning"))
+	retro_ded = flt(sum(r["amount"] for r in retro_lines if r["side"] == "deduction"))
+	retro_inss = flt(_component_amount(doc.get("deductions"), "RSS"))
+	retro_irt = flt(_component_amount(doc.get("deductions"), "RIRT"))
+	retro_net = flt(retro_gross - retro_ded, 2)
+
+	to_receive = flt(doc.get("net_pay"))
+	gross = flt(flt(doc.get("gross_pay")) - retro_gross, 2)
+	total_deduction = flt(flt(doc.get("total_deduction")) - retro_ded, 2)
+	net = flt(to_receive - retro_net, 2)
 
 	# The printed columns must reconcile with the stored totals. If they do not, the slip
 	# holds a component the receipt is filtering out (or a stale total): surface it rather
@@ -693,9 +735,14 @@ def get_context(doc):
 		for line in earnings:
 			if line["code"] == _code_for("HEX"):
 				line["hours"] = flt(overtime.get("hours"))
-	irt_retido = _component_amount(doc.get("deductions"), IRT_ABBR) or flt(doc.get("irt_amount"))
+	irt_retido = _component_amount(doc.get("deductions"), IRT_ABBR) or flt(
+		flt(doc.get("irt_amount")) - retro_irt, 2)
 	inss_retido = (_component_amount(doc.get("deductions"), INSS_ABBR)
-	               or flt(doc.get("ss_employee_amount")))
+	               or flt(flt(doc.get("ss_employee_amount")) - retro_inss, 2))
+	# the IRT / INSS boxes describe the salary; the retroactive's base is taken back out
+	salary_taxable = flt(flt(doc.get("taxable_income")) - (retro_gross - retro_inss), 2) \
+		if retro_gross else flt(doc.get("taxable_income"))
+	salary_ss_base = flt(flt(doc.get("ss_base")) - (retro_gross if retro_inss else 0), 2)
 
 	return {
 		"company": _company_info(doc.get("company")),
@@ -719,6 +766,19 @@ def get_context(doc):
 			"irt": irt_retido,
 			"total_deductions": total_deduction,
 			"net": net,
+			# net salary + net retroactive: what the bank pays (= the slip's net_pay)
+			"retro_net": retro_net,
+			"to_receive": to_receive,
+		},
+		"retro": {
+			"show": bool(retro_lines),
+			"lines": retro_lines,
+			"gross": retro_gross,
+			"inss": retro_inss,
+			"irt": retro_irt,
+			"net": retro_net,
+			"from_date": doc.get("retro_from"),
+			"to_date": doc.get("retro_to"),
 		},
 		"copies": [dict(c) for c in COPIES],
 		"periodo": _periodo(doc),
@@ -735,13 +795,13 @@ def get_context(doc):
 		"faltas": _faltas(doc),
 		"irt": {
 			"retido": irt_retido,
-			"total_remuneracoes": flt(doc.get("taxable_income")),
+			"total_remuneracoes": salary_taxable,
 			"rate": flt(doc.get("irt_rate")),
 			"isento": cint(employee.get("isento_irt")),
 		},
 		"inss": {
 			"retido": inss_retido,
-			"base": flt(doc.get("ss_base")),
+			"base": salary_ss_base,
 			"rate": flt(doc.get("ss_employee_rate")),
 		},
 		"earnings": earnings,
@@ -752,6 +812,7 @@ def get_context(doc):
 		"gross_pay": gross,
 		"total_deduction": total_deduction,
 		"net_pay": net,
+		"to_receive": to_receive,
 		"reconciles": reconciles,
 		"overtime": overtime,
 		"pagamentos": _formas_pagamento(doc),

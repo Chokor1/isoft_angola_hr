@@ -1,0 +1,413 @@
+{
+ "actions": [],
+ "autoname": "RET-.#####",
+ "creation": "2026-12-17 00:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "employee",
+  "employee_name",
+  "company",
+  "column_break_head",
+  "status",
+  "currency",
+  "profile_updated",
+  "section_old",
+  "old_base",
+  "old_food_allowance",
+  "old_transport_allowance",
+  "column_break_old",
+  "from_date",
+  "to_date",
+  "months",
+  "section_new",
+  "new_base",
+  "new_food_allowance",
+  "new_transport_allowance",
+  "column_break_new",
+  "difference",
+  "section_result",
+  "retro_base",
+  "retro_food",
+  "retro_transport",
+  "total_retro",
+  "column_break_result",
+  "inss_rate",
+  "inss_amount",
+  "taxable_amount",
+  "irt_amount",
+  "net_amount",
+  "section_irt",
+  "irt_table",
+  "irt_parcela_fixa",
+  "irt_excess_over",
+  "irt_rate",
+  "column_break_irt",
+  "employer_inss_rate",
+  "employer_inss_amount",
+  "section_payment",
+  "salary_slip",
+  "payroll_entry",
+  "column_break_payment",
+  "paid_on",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "fetch_from": "employee.company",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_head",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nIn Payroll\nPaid\nCancelled",
+   "default": "Pending",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "profile_updated",
+   "fieldtype": "Check",
+   "label": "Current base already updated in the profile",
+   "default": "0",
+   "description": "Ticked: the Salary Profile already holds the new salary, so the new values come from it. Not ticked: the profile still holds the old salary."
+  },
+  {
+   "fieldname": "section_old",
+   "fieldtype": "Section Break",
+   "label": "Previous salary"
+  },
+  {
+   "fieldname": "old_base",
+   "fieldtype": "Currency",
+   "label": "Previous Base",
+   "options": "currency"
+  },
+  {
+   "fieldname": "old_food_allowance",
+   "fieldtype": "Currency",
+   "label": "Previous Food Allowance",
+   "options": "currency"
+  },
+  {
+   "fieldname": "old_transport_allowance",
+   "fieldtype": "Currency",
+   "label": "Previous Transport Allowance",
+   "options": "currency"
+  },
+  {
+   "fieldname": "column_break_old",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From",
+   "reqd": 1
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To",
+   "reqd": 1
+  },
+  {
+   "fieldname": "months",
+   "fieldtype": "Float",
+   "label": "Months",
+   "read_only": 1,
+   "precision": "2",
+   "description": "Months in the period: whole months plus any remaining days / 30."
+  },
+  {
+   "fieldname": "section_new",
+   "fieldtype": "Section Break",
+   "label": "Current salary"
+  },
+  {
+   "fieldname": "new_base",
+   "fieldtype": "Currency",
+   "label": "Current Base",
+   "options": "currency"
+  },
+  {
+   "fieldname": "new_food_allowance",
+   "fieldtype": "Currency",
+   "label": "Current Food Allowance",
+   "options": "currency"
+  },
+  {
+   "fieldname": "new_transport_allowance",
+   "fieldtype": "Currency",
+   "label": "Current Transport Allowance",
+   "options": "currency"
+  },
+  {
+   "fieldname": "column_break_new",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "difference",
+   "fieldtype": "Currency",
+   "label": "Monthly Difference",
+   "read_only": 1,
+   "options": "currency",
+   "description": "(Current base + current allowances) − (previous base + previous allowances)."
+  },
+  {
+   "fieldname": "section_result",
+   "fieldtype": "Section Break",
+   "label": "Calculation"
+  },
+  {
+   "fieldname": "retro_base",
+   "fieldtype": "Currency",
+   "label": "Retroactive Base",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "retro_food",
+   "fieldtype": "Currency",
+   "label": "Retroactive Food Allowance",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "retro_transport",
+   "fieldtype": "Currency",
+   "label": "Retroactive Transport Allowance",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "total_retro",
+   "fieldtype": "Currency",
+   "label": "Total Retroactive (gross)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "options": "currency",
+   "description": "Monthly difference × months."
+  },
+  {
+   "fieldname": "column_break_result",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "inss_rate",
+   "fieldtype": "Percent",
+   "label": "INSS Rate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "inss_amount",
+   "fieldtype": "Currency",
+   "label": "INSS",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "taxable_amount",
+   "fieldtype": "Currency",
+   "label": "IRT Taxable Amount (MC)",
+   "read_only": 1,
+   "options": "currency",
+   "description": "Total retroactive − INSS."
+  },
+  {
+   "fieldname": "irt_amount",
+   "fieldtype": "Currency",
+   "label": "IRT",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "net_amount",
+   "fieldtype": "Currency",
+   "label": "Net Retroactive",
+   "read_only": 1,
+   "in_list_view": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "section_irt",
+   "fieldtype": "Section Break",
+   "label": "IRT and employer trace",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "irt_table",
+   "fieldtype": "Link",
+   "label": "IRT Table",
+   "options": "IRT Table",
+   "read_only": 1
+  },
+  {
+   "fieldname": "irt_parcela_fixa",
+   "fieldtype": "Currency",
+   "label": "IRT Fixed Portion",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "irt_excess_over",
+   "fieldtype": "Currency",
+   "label": "IRT Excess Over",
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "irt_rate",
+   "fieldtype": "Percent",
+   "label": "IRT Rate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_irt",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "employer_inss_rate",
+   "fieldtype": "Percent",
+   "label": "Employer INSS Rate",
+   "read_only": 1
+  },
+  {
+   "fieldname": "employer_inss_amount",
+   "fieldtype": "Currency",
+   "label": "Employer INSS",
+   "read_only": 1,
+   "options": "currency",
+   "description": "Company cost, booked and declared with the salary slip that pays the retroactive."
+  },
+  {
+   "fieldname": "section_payment",
+   "fieldtype": "Section Break",
+   "label": "Payment"
+  },
+  {
+   "fieldname": "salary_slip",
+   "fieldtype": "Link",
+   "label": "Salary Slip",
+   "options": "Isoft Salary Slip",
+   "read_only": 1
+  },
+  {
+   "fieldname": "payroll_entry",
+   "fieldtype": "Link",
+   "label": "Payroll Entry",
+   "options": "Isoft Payroll Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_payment",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "paid_on",
+   "fieldtype": "Date",
+   "label": "Paid On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-17 00:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Isoft Angola HR",
+ "name": "Isoft Retroactive Pay",
+ "owner": "Administrator",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1,
+ "title_field": "employee_name",
+ "permissions": [
+  {
+   "role": "HR Manager",
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1
+  },
+  {
+   "role": "HR User",
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "write": 1
+  },
+  {
+   "role": "Payroll Manager",
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "write": 1
+  },
+  {
+   "role": "Payroll Officer",
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "write": 1
+  },
+  {
+   "role": "Payroll Finance Approver",
+   "print": 1,
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "print": 1,
+   "read": 1,
+   "report": 1
+  }
+ ]
+}

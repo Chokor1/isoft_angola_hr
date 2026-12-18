@@ -225,6 +225,7 @@ def components_on(slips):
 	needed = []
 
 	def add(abbr):
+		abbr = engine.account_abbr(abbr)  # a retroactive line books on its salary account
 		if abbr and abbr not in needed:
 			needed.append(abbr)
 
@@ -397,6 +398,7 @@ def mapping_drift(entry, accrual_vouchers, payment_vouchers=None, settings=None)
 			"""select distinct abbr from `tabIsoft Salary Detail`
 			where parent in ({0}) and ifnull(do_not_include_in_total, 0) = 0 and ifnull(amount, 0) != 0
 			order by parentfield desc, idx""".format(placeholders), posted):
+			abbr = engine.account_abbr(abbr)  # retroactive lines book on the salary accounts
 			if abbr and abbr not in needed:
 				needed.append(abbr)
 		if frappe.db.sql("select 1 from `tabIsoft Salary Slip` where name in ({0}) "

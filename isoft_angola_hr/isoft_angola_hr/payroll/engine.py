@@ -61,7 +61,31 @@ COMPONENTS = {
 	          "kind": "employer_expense", "prorate": False},
 	"CTSSP": {"name": "Segurança Social - Entidade Patronal (A Pagar)",
 	          "kind": "employer_liability", "prorate": False},
+	# Retroactive pay (services/retroactive.py, HR December 2026): the difference owed for
+	# past months after a salary rise, calculated once and paid on the employee's next
+	# salary slip in a block of its own. Booked on the salary's own accounts
+	# (``account_of``), so it needs no mapping of its own and never shows as unmapped.
+	"RSB": {"name": "Retroativo - Salário Base", "kind": "earning", "in_gross": True,
+	        "ss_base": True, "prorate": False, "account_of": "SB"},
+	"RSA": {"name": "Retroativo - Subsídio de Alimentação", "kind": "earning", "in_gross": True,
+	        "ss_base": True, "prorate": False, "account_of": "SDA"},
+	"RST": {"name": "Retroativo - Subsídio de Transporte", "kind": "earning", "in_gross": True,
+	        "ss_base": True, "prorate": False, "account_of": "SDT"},
+	"RSS": {"name": "Retroativo - Segurança Social", "kind": "deduction", "prorate": False,
+	        "account_of": "CTSS3"},
+	"RIRT": {"name": "Retroativo - IRT", "kind": "deduction", "prorate": False, "account_of": "IRT"},
 }
+
+#: Retroactive rows: slip line code and the key of the retroactive totals it carries.
+RETRO_EARNINGS = (("RSB", "base"), ("RSA", "food"), ("RST", "transport"))
+RETRO_DEDUCTIONS = (("RSS", "inss"), ("RIRT", "irt"))
+RETRO_ABBRS = frozenset(a for a, _k in RETRO_EARNINGS + RETRO_DEDUCTIONS)
+
+
+def account_abbr(abbr):
+	"""The component whose GL account a line is booked on: its own, or for a retroactive
+	line the salary component it is the back pay of (RSB → SB, RSS → CTSS3…)."""
+	return (COMPONENTS.get(abbr) or {}).get("account_of") or abbr
 
 # Kinds debited / credited when posting the accrual Journal Entry.
 DEBIT_KINDS = ("earning", "employer_expense")
@@ -76,6 +100,8 @@ def journal_components():
 	for abbr, c in COMPONENTS.items():
 		if c["kind"] == "earning" and not c.get("in_gross"):
 			continue
+		if c.get("account_of"):
+			continue  # booked on another component's account (retroactive lines)
 		if c["kind"] in DEBIT_KINDS or c["kind"] in CREDIT_KINDS:
 			out.append({"abbr": abbr, "component": c["name"], "kind": c["kind"]})
 	return out
@@ -505,3 +531,42 @@ def compute_slip(profile, inputs, settings=None, on_date=None, irt_table=None, r
 		"food_exemption_applied": flt(food_exemption_applied, 2),
 		"transport_exemption_applied": flt(transport_exemption_applied, 2),
 	}
+
+
+def merge_retroactive(res, retro):
+	"""Add a retroactive block to a computed salary slip (``compute_slip`` result).
+
+	``retro`` holds the totals the retroactive pay was calculated at (HR's lump sum —
+	services/retroactive.py): ``base``, ``food``, ``transport`` (gross back pay by part),
+	``inss``, ``irt``, ``employer_inss`` and ``taxable`` (the IRT base, gross − INSS). It
+	is paid with the salary, so the slip's totals include it — the bank file pays
+	``net_pay``, the ledger, the reconciliation and the IRT/INSS declarations read the
+	totals — while its own rows (RSB…RIRT) keep it apart on the receipt.
+	"""
+	if not retro or not flt(retro.get("gross")):
+		return res
+	for abbr, key in RETRO_EARNINGS:
+		amount = flt(retro.get(key), 2)
+		if amount:
+			res["earnings"].append({"abbr": abbr, "salary_component": COMPONENTS[abbr]["name"],
+			                        "amount": amount, "do_not_include_in_total": 0})
+	for abbr, key in RETRO_DEDUCTIONS:
+		amount = flt(retro.get(key), 2)
+		if amount:
+			res["deductions"].append({"abbr": abbr, "salary_component": COMPONENTS[abbr]["name"],
+			                          "amount": amount})
+	gross = flt(retro.get("gross"), 2)
+	inss, irt = flt(retro.get("inss"), 2), flt(retro.get("irt"), 2)
+	employer = flt(retro.get("employer_inss"), 2)
+	res["gross_pay"] = flt(res["gross_pay"] + gross, 2)
+	res["total_deduction"] = flt(res["total_deduction"] + inss + irt, 2)
+	res["net_pay"] = flt(res["gross_pay"] - res["total_deduction"], 2)
+	res["has_negative_net"] = res["net_pay"] < 0
+	res["taxable_income"] = flt(flt(res.get("taxable_income")) + flt(retro.get("taxable")), 2)
+	res["ss_base"] = flt(flt(res.get("ss_base")) + (gross if inss else 0.0), 2)
+	res["ss_employee_amount"] = flt(flt(res.get("ss_employee_amount")) + inss, 2)
+	res["ss_employer_amount"] = flt(flt(res.get("ss_employer_amount")) + employer, 2)
+	res["employer_cost"] = flt(flt(res.get("employer_cost")) + gross + employer, 2)
+	res["irt_amount"] = flt(flt(res.get("irt_amount")) + irt, 2)
+	res["retroactive"] = dict(retro)
+	return res

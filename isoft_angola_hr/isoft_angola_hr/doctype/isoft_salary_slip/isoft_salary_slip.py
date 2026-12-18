@@ -13,6 +13,7 @@ from isoft_angola_hr.isoft_angola_hr.doctype.isoft_salary_profile.isoft_salary_p
 from isoft_angola_hr.isoft_angola_hr.payroll import christmas, engine
 from isoft_angola_hr.isoft_angola_hr.services import advances
 from isoft_angola_hr.isoft_angola_hr.services import overtime
+from isoft_angola_hr.isoft_angola_hr.services import retroactive
 from isoft_angola_hr.isoft_angola_hr.services import payroll_workflow as wf
 
 
@@ -275,6 +276,8 @@ class IsoftSalarySlip(Document):
 		wf.assert_slip_not_locked(self)
 		# Give the advance installments back — the deduction is being undone.
 		advances.release_recovery(self)
+		# and the retroactives it was paying are owed again
+		retroactive.release(self)
 		for field, label in (("journal_entry", _("accrual Journal Entry")),
 		                     ("payment_entry", _("payment Journal Entry"))):
 			name = self.get(field)
@@ -369,6 +372,12 @@ class IsoftSalarySlip(Document):
 		inputs["inss_exempt"] = engine.inss_exempt(self.employee)
 		res = engine.compute_slip(profile, inputs, settings=settings, on_date=self.end_date,
 		                          employee=self.employee_name or self.employee)
+		# Pending retroactive pay (services/retroactive.py) is paid with this salary, in a
+		# block of its own: its rows and its totals join the slip's, so the bank file, the
+		# ledger and the declarations include it. A slip already paying some keeps them.
+		block = retroactive.totals(retroactive.for_slip(self))
+		engine.merge_retroactive(res, block)
+		retroactive.write_to_slip(self, block)
 
 		self.set("earnings", [])
 		for e in res["earnings"]:
@@ -465,6 +474,7 @@ class IsoftSalarySlip(Document):
 		"""Book the advance recovery against the installments it came from."""
 		if flt(self.advance_recovery) and getattr(self, "_advance_plan", None):
 			advances.record_recovery(self, flt(self.advance_recovery), self._advance_plan)
+		retroactive.attach(self)
 
 
 def get_holiday_dates(employee, start_date, end_date):

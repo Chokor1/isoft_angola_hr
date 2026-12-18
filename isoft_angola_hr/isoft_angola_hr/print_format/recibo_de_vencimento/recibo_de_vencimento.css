@@ -181,3 +181,18 @@
 .rv .rv-title { font-size: 16pt; letter-spacing: .6pt; }
 .rv .rv-doc-meta .k { white-space: nowrap; }
 .rv .rv-sum { width: 47%; }
+
+/* ---- a slip that also pays retroactive pay (HR, December 2026) ----
+   Its Retroactive block adds about seven rows, which at the full-page size pushed each
+   copy onto a second page. Only such a slip is set tighter, so it still prints one copy
+   per A4 page; every other payslip keeps the size above. */
+.rv .rv-has-retro .rv-sec-title { padding: 1.35pt 6.75pt; margin: 3.4pt 0 1.35pt 0; font-size: 9.45pt; }
+.rv .rv-has-retro .rv-kv td { padding: 1.08pt 5.4pt !important; font-size: 9.72pt; }
+.rv .rv-has-retro .rv-kv-1 .k { font-size: 9pt; }
+.rv .rv-has-retro .rv-lines th { padding: 1.35pt 6.75pt !important; font-size: 9pt; }
+.rv .rv-has-retro .rv-lines td { padding: 1.08pt 6.75pt !important; font-size: 10.26pt; }
+.rv .rv-has-retro .rv-lines tfoot .rv-total td { padding-top: 1.62pt !important; }
+.rv .rv-has-retro .rv-summary td { padding: 1.22pt 6.75pt !important; font-size: 10.26pt; }
+.rv .rv-has-retro .rv-summary .rv-net td { padding: 3.4pt 8.1pt !important; font-size: 12.15pt; }
+.rv .rv-has-retro .rv-decl { margin: 1.35pt 0 6.75pt 0; }
+.rv .rv-has-retro .rv-head { margin-bottom: 4pt; }

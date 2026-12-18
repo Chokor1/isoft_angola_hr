@@ -9,6 +9,7 @@ user navigating to the underlying doctype list views.
 """
 
 import json
+import os
 
 import frappe
 from frappe import _
@@ -23,6 +24,7 @@ from isoft_angola_hr.isoft_angola_hr.services import payroll_reconciliation as r
 from isoft_angola_hr.isoft_angola_hr.services import production_readiness
 from isoft_angola_hr.isoft_angola_hr.services import payroll_workflow as wf
 from isoft_angola_hr.isoft_angola_hr.services import payroll_accounts
+from isoft_angola_hr.isoft_angola_hr.services import retroactive
 from isoft_angola_hr.isoft_angola_hr.services import payroll_approval as approval
 from isoft_angola_hr.isoft_angola_hr.services import permissions as perms
 from isoft_angola_hr.isoft_angola_hr.services import angola_labour_law as law
@@ -1097,6 +1099,8 @@ PREVIEW_COLUMNS = [
 	{"key": "ss_employer", "label": "INSS Entidade Patronal", "money": 1, "input": 0},
 	{"key": "irt", "label": "IRT", "money": 1, "input": 0},
 	{"key": "gross_pay", "label": "Gross", "money": 1, "input": 0},
+	# pending retroactive pay the slip will add (services/retroactive.py); in Gross/Net too
+	{"key": "retro_net", "label": "Net Retroactive", "money": 1, "input": 0},
 	{"key": "net_pay", "label": "Net", "money": 1, "input": 0},
 ]
 _PREVIEW_META = {c["key"]: c for c in PREVIEW_COLUMNS}
@@ -1232,7 +1236,8 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 		if v:
 			filters[f] = v
 	emps = frappe.get_all("Employee", filters=filters,
-	                      fields=["name", "employee_name", "department", "designation", "date_of_joining"],
+	                      fields=["name", "employee_name", "department", "designation", "date_of_joining",
+	                              "company"],
 	                      order_by="employee_name", limit_page_length=2000)
 	settings = engine.get_settings()
 	out = []
@@ -1310,6 +1315,9 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 		except frappe.ValidationError as exc:
 			out.append(_exception_row(e, start, end, frappe.utils.strip_html(str(exc))))
 			continue
+		# Pending retroactive pay joins the salary exactly as the slip will pay it.
+		retro_block = retroactive.totals(retroactive.pending_for(e.name, company or e.company))
+		engine.merge_retroactive(res, retro_block)
 		ded = {d["abbr"]: d["amount"] for d in res["deductions"]}
 		# Base / food / transport are shown NET of absences (the engine already took them
 		# off). Absence value = what came off the basic salary: the priced absences and late
@@ -1343,10 +1351,14 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 			"adiantamento": flt((inp or {}).get("adiantamento")),
 			"vacation": flt(ferias_amt), "ferias_full": flt(ferias_full),
 			"christmas": flt(natal_amt), "natal_default": flt(natal_default),
-			"taxable_income": res["taxable_income"], "ss": flt(ded.get("CTSS3")),
+			"taxable_income": res["taxable_income"], "ss": flt(ded.get("CTSS3")) + flt(ded.get("RSS")),
 			"ss_employer": flt(res.get("ss_employer_amount")),
 			"employer_cost": flt(res.get("employer_cost")),
-			"irt": flt(ded.get("IRT")), "gross_pay": res["gross_pay"],
+			"irt": flt(ded.get("IRT")) + flt(ded.get("RIRT")), "gross_pay": res["gross_pay"],
+			"retroactive": ({"names": retro_block["names"], "gross": retro_block["gross"],
+			                 "inss": retro_block["inss"], "irt": retro_block["irt"],
+			                 "net": retro_block["net"]} if retro_block else None),
+			"retro_net": flt((retro_block or {}).get("net")),
 			"total_deduction": res["total_deduction"], "net_pay": res["net_pay"],
 			# Calculated so HR can see it, but blocked from submission and bank export.
 			"blocked": 1 if res.get("has_negative_net") else 0,
@@ -1836,6 +1848,8 @@ def _post_payroll_accrual(slips, remark=None):
 		cost_center = _payroll_cost_center(slip)
 
 		def line(abbr, label, amount, side):
+			# a retroactive line (RSB, RSS…) is booked on its salary component's account
+			abbr = engine.account_abbr(abbr)
 			account = comp_acc.get(abbr)
 			if abbr == "ADT":
 				# the employee's own advance account first (Finance, November 2026)
@@ -1974,6 +1988,8 @@ def _post_salary_payment(slips, payment_account=None, posting_date=None, bank_re
 	je.submit()
 	for slip in slips:
 		slip.db_set("payment_entry", je.name)
+	# the retroactives these slips carry are now paid
+	retroactive.refresh(slips=[slip.name for slip in slips])
 	return je.name
 
 
@@ -2008,11 +2024,17 @@ def unlink_cancelled_payroll_entry(doc, method=None):
 
 	The audit trail survives on the entry itself: its ``user_remark`` names the slip.
 	"""
+	unpaid = []
 	for field in ("journal_entry", "payment_entry"):
 		for slip in frappe.db.sql_list(
 			"""select name from `tabIsoft Salary Slip`
 			where {0}=%s and docstatus < 2""".format(field), doc.name):
 			frappe.db.set_value("Isoft Salary Slip", slip, field, None, update_modified=False)
+			if field == "payment_entry":
+				unpaid.append(slip)
+	if unpaid:
+		# a paid retroactive goes back to In Payroll with its payment
+		retroactive.refresh(slips=unpaid)
 
 
 def _entry_slip_names(name, employees=None):
@@ -3929,3 +3951,164 @@ def payroll_capabilities():
 	        "PAYROLL_EXPORT_BANK", "PAYROLL_CONFIRM_PAYMENT", "PAYROLL_CANCEL",
 	        "PAYROLL_CLOSE")
 	return {k[len("PAYROLL_"):].lower(): bool(perms.can(getattr(perms, k))) for k in keys}
+
+
+# --------------------------------------------------------------------------- #
+# Retroactive pay (HR, December 2026): the back pay owed after a salary rise, calculated
+# once (services/retroactive.py) and paid with the employee's next salary slip.
+# --------------------------------------------------------------------------- #
+_RETRO_FIELDS = ("name", "employee", "employee_name", "company", "status", "currency",
+                 "profile_updated") + retroactive.INPUT_FIELDS[2:] + retroactive.RESULT_FIELDS + (
+                 "salary_slip", "payroll_entry", "paid_on", "creation", "owner")
+
+
+def _retro_out(doc):
+	out = {f: doc.get(f) for f in _RETRO_FIELDS}
+	for k in ("from_date", "to_date", "paid_on", "creation"):
+		out[k] = str(out[k]) if out.get(k) else None
+	out["owner_name"] = frappe.utils.get_fullname(doc.owner) if doc.get("owner") else None
+	out["can_edit"] = 1 if doc.get("status") == retroactive.PENDING else 0
+	return out
+
+
+def _retro_doc(name):
+	doc = frappe.get_doc(retroactive.DOCTYPE, name)
+	_guard(perms.PAYROLL_PREVIEW, doc.company)
+	return doc
+
+
+@frappe.whitelist()
+def list_retroactives(company=None, employee=None, from_date=None, to_date=None, status=None):
+	"""Retroactives, newest first. The date filter keeps those whose period touches it."""
+	_guard(perms.PAYROLL_PREVIEW, company)
+	allowed = _companies()
+	if company and company not in allowed:
+		return []
+	if not allowed:
+		return []
+	conds, vals = ["company in ({0})".format(", ".join(["%s"] * len(allowed)))], list(allowed)
+	if company:
+		conds.append("company=%s"); vals.append(company)
+	if employee:
+		conds.append("employee=%s"); vals.append(employee)
+	if from_date:
+		conds.append("to_date>=%s"); vals.append(getdate(from_date))
+	if to_date:
+		conds.append("from_date<=%s"); vals.append(getdate(to_date))
+	if status:
+		conds.append("status=%s"); vals.append(status)
+	# keep In Payroll / Paid in step with the slips that pay them
+	retroactive.refresh()
+	rows = frappe.db.sql(
+		"""select name, employee, employee_name, company, from_date, to_date, months, difference,
+		total_retro, inss_amount, irt_amount, net_amount, status, salary_slip, paid_on, creation
+		from `tabIsoft Retroactive Pay` where {0} order by creation desc limit 500""".format(
+			" and ".join(conds)), vals, as_dict=True)
+	for r in rows:
+		for k in ("from_date", "to_date", "paid_on"):
+			r[k] = str(r[k]) if r.get(k) else None
+	return rows
+
+
+@frappe.whitelist()
+def get_retroactive_defaults(employee, profile_updated=0):
+	"""The previous and current salary to prefill when HR picks the employee."""
+	company = frappe.db.get_value("Employee", employee, "company")
+	_guard(perms.PAYROLL_PREVIEW, company)
+	return retroactive.defaults(employee, cint(profile_updated))
+
+
+@frappe.whitelist()
+def calculate_retroactive(data):
+	"""The calculation for what is on the form, without saving it."""
+	data = _json_arg(data, "data", default={}) or {}
+	company = frappe.db.get_value("Employee", data.get("employee"), "company") if data.get("employee") else None
+	_guard(perms.PAYROLL_PREVIEW, company)
+	return retroactive.calculate(data)
+
+
+@frappe.whitelist(methods=["POST"])
+def save_retroactive(data, name=None):
+	"""Create (or, while it is still Pending, correct) a retroactive. It is Pending until
+	the employee's next salary slip pays it."""
+	data = _json_arg(data, "data", default={}) or {}
+	company = frappe.db.get_value("Employee", data.get("employee"), "company") if data.get("employee") else None
+	_guard(perms.PAYROLL_PREPARE, company)
+	if name:
+		doc = frappe.get_doc(retroactive.DOCTYPE, name)
+		_guard(perms.PAYROLL_PREPARE, doc.company)
+	else:
+		doc = frappe.new_doc(retroactive.DOCTYPE)
+	for f in retroactive.INPUT_FIELDS + ("difference",):
+		if f in data:
+			doc.set(f, data.get(f))
+	doc.flags.ignore_permissions = True  # authorised above by the payroll capability
+	doc.save()
+	frappe.db.commit()
+	return _retro_out(doc)
+
+
+@frappe.whitelist()
+def get_retroactive(name):
+	retroactive.refresh(names=[name])
+	return _retro_out(_retro_doc(name))
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel_retroactive(name):
+	"""A retroactive that should not be paid. Only while it is Pending: once a salary slip
+	carries it, cancel that slip first."""
+	doc = frappe.get_doc(retroactive.DOCTYPE, name)
+	_guard(perms.PAYROLL_PREPARE, doc.company)
+	if doc.status != retroactive.PENDING:
+		frappe.throw(_("Retroactive {0} is {1}, so it cannot be cancelled here.{2}").format(
+			name, _(doc.status),
+			_(" Cancel salary slip {0} first.").format(doc.salary_slip) if doc.salary_slip else ""),
+			title=_("Retroactive Locked"))
+	retroactive.assert_not_in_approved_payroll(name)
+	frappe.db.set_value(retroactive.DOCTYPE, name, "status", retroactive.CANCELLED)
+	doc.add_comment("Info", _("Cancelled by {0}").format(frappe.utils.get_fullname()))
+	frappe.db.commit()
+	return _retro_out(frappe.get_doc(retroactive.DOCTYPE, name))
+
+
+@frappe.whitelist(methods=["POST"])
+def delete_retroactive(name):
+	doc = frappe.get_doc(retroactive.DOCTYPE, name)
+	_guard(perms.PAYROLL_PREPARE, doc.company)
+	frappe.delete_doc(retroactive.DOCTYPE, name, ignore_permissions=True)
+	frappe.db.commit()
+	return "ok"
+
+
+_RETRO_SHEET = os.path.join(os.path.dirname(os.path.abspath(__file__)), "payroll", "retroactive_sheet.html")
+
+
+@frappe.whitelist()
+def retroactive_pdf(name):
+	"""The retroactive's statement as a PDF: salaries compared, the calculation step by
+	step and a line for the employee to sign."""
+	import base64
+	import io
+
+	from frappe.utils.pdf import get_pdf
+
+	doc = _retro_doc(name)
+	if doc.is_new():
+		frappe.throw(_("Save the retroactive before printing it."))
+	with io.open(_RETRO_SHEET, encoding="utf-8") as f:
+		template = f.read()
+	rows = [
+		(_("Base Salary"), doc.old_base, doc.new_base, doc.retro_base),
+		(_("Food Allowance"), doc.old_food_allowance, doc.new_food_allowance, doc.retro_food),
+		(_("Transport Allowance"), doc.old_transport_allowance, doc.new_transport_allowance,
+		 doc.retro_transport),
+	]
+	html = frappe.render_template(template, {
+		"doc": doc, "rows": rows,
+		"old_total": sum(flt(r[1]) for r in rows), "new_total": sum(flt(r[2]) for r in rows),
+		"company": doc.company, "company_nif": frappe.db.get_value("Company", doc.company, "tax_id"),
+	})
+	content = get_pdf(html)
+	return {"filename": "{0} {1}.pdf".format(doc.name, doc.employee_name or doc.employee),
+	        "mime": "application/pdf", "content": base64.b64encode(content).decode()}

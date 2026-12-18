@@ -68,7 +68,7 @@
 {%- endmacro -%}
 
 {%- macro receipt(copy, page_no, page_count) -%}
-<div class="rv-copy rv-copy-{{ copy.key }}{% if page_no > 1 %} rv-break{% endif %}">
+<div class="rv-copy rv-copy-{{ copy.key }}{% if page_no > 1 %} rv-break{% endif %}{% if r.retro and r.retro.show %} rv-has-retro{% endif %}">
 <table class="rv-page"><tr><td class="rv-page-main">
 
   <!-- ================= HEADER: company master data + document identity ================= -->
@@ -145,6 +145,37 @@
   {{ lines_table(t("Earnings"), r.earnings, r.memos | selectattr("side", "equalto", "earning") | list,
                  t("Total Earnings"), r.total_earnings) }}
 
+  {#- Retroactive pay (HR, December 2026): back pay of earlier months paid with this salary,
+      in a block of its own. Its INSS and IRT are taken off it here, so the block ends on
+      the net retroactive that the Summary adds to the net salary. -#}
+  {%- if r.retro and r.retro.show %}
+  <div class="rv-sec-title">{{ t("Retroactive") }}</div>
+  <table class="rv-lines rv-retro">
+    <thead>
+      <tr>
+        <th class="c-code">{{ t("Code") }}</th>
+        <th class="c-desc">{{ t("Description") }}</th>
+        <th class="c-amt">{{ t("Amount") }} ({{ cur }})</th>
+      </tr>
+    </thead>
+    <tbody>
+      {%- for row in r.retro.lines %}
+      <tr>
+        <td class="c-code">{{ row.code }}</td>
+        <td class="c-desc">{{ row.label }}</td>
+        <td class="c-amt">{% if row.side == "deduction" %}-{% endif %}{{ money(row.amount) }}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+    <tfoot>
+      <tr class="rv-total">
+        <td colspan="2">{{ t("Net Retroactive") }}</td>
+        <td class="c-amt">{{ money(r.retro.net) }}</td>
+      </tr>
+    </tfoot>
+  </table>
+  {%- endif %}
+
   {%- if not r.reconciles %}
   <div class="rv-warn">{{ t("Warning: the printed totals do not reconcile with the processed salary slip. Contact Human Resources.") }}</div>
   {%- endif %}
@@ -192,9 +223,13 @@
           <tr><td class="k">IRT</td><td class="v">{{ money(r.summary.irt) }}</td></tr>
           <tr><td class="k">{{ t("Total Deductions") }}</td><td class="v">{{ money(r.summary.total_deductions) }}</td></tr>
           <tr><td class="k">{{ t("Net Salary") }}</td><td class="v">{{ money(r.summary.net) }}</td></tr>
+          {%- if r.retro and r.retro.show %}
+          <tr><td class="k">{{ t("Net Retroactive") }}</td><td class="v">{{ money(r.summary.retro_net) }}</td></tr>
+          {%- endif %}
           <tr class="rv-net">
             <td class="k">{{ t("TOTAL TO RECEIVE") }} ({{ cur }})</td>
-            <td class="v">{{ money(r.summary.net) }}</td>
+            {#- net salary + net retroactive: the slip's net pay, what the bank file pays -#}
+            <td class="v">{{ money(r.summary.to_receive if r.summary.to_receive is defined else r.summary.net) }}</td>
           </tr>
         </table>
       </td>

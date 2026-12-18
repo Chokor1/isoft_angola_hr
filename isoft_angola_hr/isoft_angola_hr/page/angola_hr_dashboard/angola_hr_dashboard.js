@@ -152,6 +152,7 @@ const NAV = [
 			{ key: "payroll", label: "Payroll", icon: "fa-cogs" },
 			{ key: "slips", label: "Salary Slips", icon: "fa-file-text-o" },
 			{ key: "settlements", label: "Final Settlement", icon: "fa-handshake-o" },
+			{ key: "retroactives", label: "Retroactive Pay", icon: "fa-history" },
 		],
 	},
 	{
@@ -234,6 +235,7 @@ const SCREEN_LAYOUT = {
 	timesheets: LAYOUT_DATA,
 	slips: LAYOUT_DATA,
 	settlements: LAYOUT_DATA,
+	retroactives: LAYOUT_DATA,
 	holidays: LAYOUT_DATA,
 	shifts: LAYOUT_DATA,
 	reasons: LAYOUT_DATA,
@@ -2739,6 +2741,279 @@ class AngolaHR {
 					});
 				});
 			});
+			dlg.show();
+		});
+	}
+
+	// ---- Retroactive pay (HR, December 2026): back pay owed after a salary rise ----
+	// Calculated once here (services/retroactive.py), Pending until the employee's next
+	// salary slip pays it in a block of its own; Paid once that slip's payment is posted.
+	view_retroactives() {
+		this.$content.html(
+			this.what(__("Back pay owed for past months after a salary rise. Enter the previous and the current salary and the period: the difference × months, less INSS and IRT, is paid with the employee's next salary and printed on the payslip in a block of its own.")) +
+			`<div class="ahr-filters">
+				<div class="ahr-field"><label>${__("Employee")}</label><div class="rt-f-emp"></div></div>
+				<div class="ahr-field"><label>${__("From")}</label><div class="rt-f-from"></div></div>
+				<div class="ahr-field"><label>${__("To")}</label><div class="rt-f-to"></div></div>
+				<div class="ahr-field"><label>${__("Status")}</label>
+					<select class="form-control input-sm rt-f-status">
+						<option value="">${__("All")}</option>
+						${["Pending", "In Payroll", "Paid", "Cancelled"].map((v) => `<option value="${v}">${__(v)}</option>`).join("")}
+					</select></div>
+				<button class="btn btn-primary btn-sm rt-new" style="align-self:flex-end;"><i class="fa fa-plus"></i> ${__("New")}</button>
+			</div>
+			<div class="ahr-panel ahr-list"></div>`
+		);
+		const ctl = {};
+		const cols = [
+			{ key: "name", label: "Ref" },
+			{ key: "employee_name", label: "Employee" },
+			{ key: "from_date", label: "From", date: true },
+			{ key: "to_date", label: "To", date: true },
+			{ key: "months", label: "Months", num: true },
+			{ key: "difference", label: "Monthly Difference", money: true },
+			{ key: "total_retro", label: "Total Retroactive", money: true },
+			{ key: "inss_amount", label: "INSS", money: true },
+			{ key: "irt_amount", label: "IRT", money: true },
+			{ key: "net_amount", label: "Net Retroactive", money: true },
+			{ key: "status", label: "Status", render: (v, r) => this.retroBadge(v) +
+				(r.salary_slip ? `<div class="pv-sub">${frappe.utils.escape_html(r.salary_slip)}</div>` : "") },
+		];
+		const load = () => {
+			this.call("list_retroactives", {
+				company: this.state.company,
+				employee: ctl.emp ? ctl.emp.get_value() || null : null,
+				from_date: ctl.from ? ctl.from.get_value() || null : null,
+				to_date: ctl.to ? ctl.to.get_value() || null : null,
+				status: this.$content.find(".rt-f-status").val() || null,
+			}).then((rows) => {
+				this.$content.find(".ahr-list").html(this.table(cols, rows, {
+					id: "name",
+					empty: { icon: "fa-history", title: __("No retroactive pay"),
+						body: __("Press New to calculate the back pay owed to an employee after a salary rise.") },
+				}));
+				this.$content.find(".ahr-list tr.clickable").on("click", (e) =>
+					this.openRetroactive($(e.currentTarget).data("id")));
+			});
+		};
+		this._listReload = load;
+		const mk = (cls, df) => {
+			const c = frappe.ui.form.make_control({
+				df, parent: this.$content.find(cls)[0], render_input: true, only_input: true,
+			});
+			c.$input.on("change awesomplete-selectcomplete", () => load());
+			return c;
+		};
+		ctl.emp = mk(".rt-f-emp", { fieldtype: "Link", options: "Employee", placeholder: __("All Employees") });
+		ctl.from = mk(".rt-f-from", { fieldtype: "Date" });
+		ctl.to = mk(".rt-f-to", { fieldtype: "Date" });
+		this.$content.find(".rt-f-status").on("change", () => load());
+		this.$content.find(".rt-new").on("click", () => this.retroactiveForm());
+		load();
+	}
+
+	retroBadge(status) {
+		const cls = { Pending: "pending", "In Payroll": "posted", Paid: "paid", Cancelled: "cancelled" };
+		const s = status || "Pending";
+		return `<span class="ahr-badge ${cls[s] || "draft"}">${__(s)}</span>`;
+	}
+
+	// The calculation, step by step, exactly as the server returned it.
+	retroResult(r) {
+		const m = (v) => this.money(v);
+		// inline numbers (months, rates): "11", "0,5", "16" — never a formatted block
+		const n = (v) => format_number(flt(v), null, 2).replace(/[.,]00$/, "");
+		const row = (k, v, strong) => `<tr${strong ? ' style="font-weight:600"' : ""}><td>${k}</td><td class="num">${v}</td></tr>`;
+		return `<table class="ahr-table">
+			${row(__("Monthly Difference"), m(r.difference))}
+			${row(__("Months"), n(r.months))}
+			${row(__("Total Retroactive (gross)") + ` <span class="text-muted">= ${m(r.difference)} × ${n(r.months)}</span>`, m(r.total_retro), true)}
+			${row(`<span class="text-muted">${__("of which base / food / transport")}</span>`, `${m(r.retro_base)} / ${m(r.retro_food)} / ${m(r.retro_transport)}`)}
+			${row(__("INSS") + ` <span class="text-muted">${n(r.inss_rate)}%</span>`, "−" + m(r.inss_amount))}
+			${row(__("IRT Taxable Amount (MC)") + ` <span class="text-muted">= ${m(r.total_retro)} − ${m(r.inss_amount)}</span>`, m(r.taxable_amount))}
+			${row(__("IRT") + ` <span class="text-muted">= ${m(r.irt_parcela_fixa)} + (${m(r.taxable_amount)} − ${m(r.irt_excess_over)}) × ${n(r.irt_rate)}%</span>`, "−" + m(r.irt_amount))}
+			${row(__("Net Retroactive"), `<b>${m(r.net_amount)}</b>`, true)}
+			${row(`<span class="text-muted">${__("Employer INSS ({0}%) — company cost", [n(r.employer_inss_rate)])}</span>`, `<span class="text-muted">${m(r.employer_inss_amount)}</span>`)}
+		</table>`;
+	}
+
+	retroactiveForm(existing) {
+		const ex = existing || {};
+		const money = (fieldname, label) => ({ fieldname, label: __(label), fieldtype: "Currency", default: ex[fieldname] });
+		const SALARY = ["old_base", "old_food_allowance", "old_transport_allowance",
+			"new_base", "new_food_allowance", "new_transport_allowance"];
+		const d = new frappe.ui.Dialog({
+			title: ex.name ? __("Edit Retroactive {0}", [ex.name]) : __("New Retroactive Pay"),
+			size: "large",
+			fields: [
+				{ fieldname: "employee", label: __("Employee"), fieldtype: "Link", options: "Employee", reqd: 1,
+					default: ex.employee, read_only: ex.name ? 1 : 0,
+					get_query: () => ({ filters: this.state.company ? { company: this.state.company } : {} }),
+					onchange: () => fill() },
+				{ fieldname: "employee_name", fieldtype: "Data", read_only: 1, label: __("Employee Name"), default: ex.employee_name },
+				{ fieldname: "profile_updated", label: __("Current base already updated in the profile"), fieldtype: "Check",
+					default: ex.profile_updated || 0, onchange: () => fill(),
+					description: __("Ticked: the Salary Profile already has the new salary, so the current amounts come from it. Not ticked: the profile still has the previous salary.") },
+				{ fieldtype: "Section Break", label: __("Previous salary") },
+				money("old_base", "Previous Base"),
+				{ fieldtype: "Column Break" },
+				money("old_food_allowance", "Previous Food Allowance"),
+				{ fieldtype: "Column Break" },
+				money("old_transport_allowance", "Previous Transport Allowance"),
+				{ fieldtype: "Section Break", label: __("Period owed") },
+				{ fieldname: "from_date", label: __("From"), fieldtype: "Date", reqd: 1, default: ex.from_date },
+				{ fieldtype: "Column Break" },
+				{ fieldname: "to_date", label: __("To"), fieldtype: "Date", reqd: 1, default: ex.to_date },
+				{ fieldtype: "Section Break", label: __("Current salary") },
+				money("new_base", "Current Base"),
+				{ fieldtype: "Column Break" },
+				money("new_food_allowance", "Current Food Allowance"),
+				{ fieldtype: "Column Break" },
+				money("new_transport_allowance", "Current Transport Allowance"),
+				{ fieldtype: "Section Break" },
+				{ fieldname: "difference", label: __("Monthly Difference"), fieldtype: "Currency", default: ex.difference,
+					description: __("(Current base + allowances) − (previous base + allowances). Filled in for you; if you type it, it must match the amounts above.") },
+				{ fieldtype: "Column Break" },
+				{ fieldname: "notes", label: __("Notes"), fieldtype: "Small Text", default: ex.notes },
+				{ fieldtype: "Section Break", label: __("Calculation") },
+				{ fieldname: "result", fieldtype: "HTML" },
+			],
+		});
+		let calculated = null;
+		// v13 set_primary_action ADDS a click handler on every call: bind once and only
+		// swap the label/step, or one click runs every handler stacked so far (one click
+		// on Save created five retroactives). `busy` also absorbs double clicks.
+		let step = null;
+		let busy = false;
+		const setStep = (label, fn) => { step = fn; d.get_primary_btn().html(label); };
+		const run = (promise) => {
+			busy = true;
+			d.get_primary_btn().prop("disabled", true);
+			const done = () => { busy = false; d.get_primary_btn().prop("disabled", false); };
+			promise.then(done, done);
+			return promise;
+		};
+		const showResult = (html) => d.fields_dict.result.$wrapper.html(html);
+		const pending = () => {
+			calculated = null;
+			showResult(`<div class="text-muted">${__("Press Calculate to see the retroactive.")}</div>`);
+			setStep(__("Calculate"), calc);
+		};
+		const sumSide = (side) => ["base", "food_allowance", "transport_allowance"]
+			.reduce((a, k) => a + flt(d.get_value(`${side}_${k}`)), 0);
+		const autoDiff = () => {
+			// nothing typed on the current side yet: no difference to show
+			const typed = ["base", "food_allowance", "transport_allowance"]
+				.some((k) => flt(d.get_value(`new_${k}`)));
+			d.set_value("difference", typed ? flt(sumSide("new") - sumSide("old"), 2) : null);
+		};
+		let filling = false;
+		const fill = () => {
+			const emp = d.get_value("employee");
+			if (!emp || ex.name) { pending(); return; }
+			this.call("get_retroactive_defaults", { employee: emp, profile_updated: d.get_value("profile_updated") ? 1 : 0 })
+				.then((v) => {
+					filling = true;
+					const vals = { employee_name: v.employee_name };
+					// the side the profile does not hold stays blank for HR to type
+					SALARY.forEach((k) => { vals[k] = v[k] == null ? null : v[k]; });
+					d.set_values(vals).then(() => {
+						filling = false;
+						autoDiff();
+						pending();
+						if (d.get_value("profile_updated") && !v.previous_known) {
+							frappe.show_alert({ message: __("No earlier salary is on record: enter the previous amounts."), indicator: "orange" });
+						}
+					});
+				});
+		};
+		const gather = () => {
+			const v = d.get_values(true) || {};
+			const out = { employee: v.employee, profile_updated: v.profile_updated ? 1 : 0,
+				from_date: v.from_date, to_date: v.to_date, difference: v.difference, notes: v.notes || "" };
+			SALARY.forEach((k) => { out[k] = flt(v[k]); });
+			return out;
+		};
+		const calc = () => {
+			const v = d.get_values();
+			if (!v) return;
+			run(this.call("calculate_retroactive", { data: JSON.stringify(gather()) })).then((r) => {
+				calculated = r;
+				showResult(this.retroResult(r));
+				setStep(__("Save"), save);
+			}).catch(() => pending());
+		};
+		const save = () => {
+			if (!calculated) return calc();
+			run(this.call("save_retroactive", Object.assign({ data: JSON.stringify(gather()) }, ex.name ? { name: ex.name } : {})))
+				.then((doc) => {
+					d.hide();
+					frappe.show_alert({ message: __("Retroactive {0} saved — pending until the next payroll", [doc.name]), indicator: "green" });
+					if (this._listReload) this._listReload();
+					this.openRetroactive(doc.name);
+				}).catch((e) => this.fail(__("Could not save the retroactive"), e));
+		};
+		SALARY.forEach((k) => d.fields_dict[k].$input.on("change", () => { if (!filling) { autoDiff(); pending(); } }));
+		["from_date", "to_date", "difference"].forEach((k) =>
+			d.fields_dict[k].$input.on("change", () => { if (!filling) pending(); }));
+		d.set_primary_action(__("Calculate"), () => { if (!busy && step) step(); });
+		pending();
+		d.show();
+	}
+
+	openRetroactive(name) {
+		this.call("get_retroactive", { name }).then((r) => {
+			const esc = frappe.utils.escape_html;
+			const m = (v) => this.money(v);
+			const line = (label, o, n, x) => `<tr><td>${label}</td><td class="num">${m(o)}</td><td class="num">${m(n)}</td><td class="num">${m(flt(n) - flt(o))}</td><td class="num">${m(x)}</td></tr>`;
+			const info = `<div class="ahr-form-grid">
+				<div><b>${__("Ref")}:</b> ${esc(r.name)}</div>
+				<div><b>${__("Employee")}:</b> ${esc(r.employee_name || "")} <span class="text-muted">${esc(r.employee)}</span></div>
+				<div><b>${__("Period")}:</b> ${this.d(r.from_date)} – ${this.d(r.to_date)}</div>
+				<div><b>${__("Status")}:</b> ${this.retroBadge(r.status)}</div>
+				${r.salary_slip ? `<div><b>${__("Salary Slip")}:</b> <a href="/app/isoft-salary-slip/${encodeURIComponent(r.salary_slip)}">${esc(r.salary_slip)}</a>${r.paid_on ? ` · ${__("paid")} ${this.d(r.paid_on)}` : ""}</div>` : ""}
+				<div><b>${__("Created by")}:</b> ${esc(r.owner_name || r.owner || "")} · ${this.d(r.creation)}</div>
+				${r.notes ? `<div class="fs-wide"><b>${__("Notes")}:</b> ${esc(r.notes)}</div>` : ""}
+			</div>`;
+			const salaries = `<table class="ahr-table"><thead><tr><th></th><th class="num">${__("Previous")}</th><th class="num">${__("Current")}</th><th class="num">${__("Difference")}</th><th class="num">${__("Retroactive")}</th></tr></thead><tbody>
+				${line(__("Base"), r.old_base, r.new_base, r.retro_base)}
+				${line(__("Food Allowance"), r.old_food_allowance, r.new_food_allowance, r.retro_food)}
+				${line(__("Transport Allowance"), r.old_transport_allowance, r.new_transport_allowance, r.retro_transport)}
+			</tbody></table>`;
+			const dlg = new frappe.ui.Dialog({ title: `${r.employee_name} · ${__("Retroactive Pay")}`, size: "large" });
+			$(dlg.body).html(
+				this.panel(__("Retroactive"), info) +
+				this.panel(__("Salaries compared"), salaries) +
+				this.panel(__("Calculation"), this.retroResult(r)) +
+				(r.status === "Pending" ? `<div class="ahr-note">${__("Pending: it will be added to this employee's next salary slip and paid with it.")}</div>` : "")
+			);
+			const btn = (cls, label, kind) => `<button class="btn btn-xs btn-${kind || "default"} ${cls}">${label}</button>`;
+			$(dlg.body).append(`<div class="ahr-doc-actions">
+				${btn("rt-pdf", `<i class="fa fa-print"></i> ${__("Print")}`)}
+				${r.can_edit ? btn("rt-edit", __("Edit")) : ""}
+				${r.can_edit ? btn("rt-cancel", __("Cancel")) : ""}
+				${r.status === "Pending" || r.status === "Cancelled" ? btn("rt-delete", __("Delete"), "danger") : ""}
+			</div>`);
+			const done = (msg) => {
+				frappe.show_alert({ message: msg, indicator: "green" });
+				dlg.hide();
+				if (this._listReload) this._listReload();
+			};
+			$(dlg.body).find(".rt-pdf").on("click", () => {
+				frappe.dom.freeze(__("Exporting..."));
+				this.call("retroactive_pdf", { name })
+					.then((res) => { frappe.dom.unfreeze(); this._downloadB64(res); })
+					.catch((e) => { frappe.dom.unfreeze(); this.fail(__("Export failed"), e); });
+			});
+			$(dlg.body).find(".rt-edit").on("click", () => { dlg.hide(); this.retroactiveForm(r); });
+			$(dlg.body).find(".rt-cancel").on("click", () => frappe.confirm(
+				__("Cancel retroactive {0}? It will not be paid.", [name]),
+				() => this.call("cancel_retroactive", { name }).then(() => done(__("Retroactive {0} cancelled", [name])))
+					.catch((e) => this.fail(__("Could not cancel"), e))));
+			$(dlg.body).find(".rt-delete").on("click", () => frappe.confirm(
+				__("Delete retroactive {0}? This cannot be undone.", [name]),
+				() => this.call("delete_retroactive", { name }).then(() => done(__("Retroactive {0} deleted", [name])))
+					.catch((e) => this.fail(__("Could not delete"), e))));
 			dlg.show();
 		});
 	}

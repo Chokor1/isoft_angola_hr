@@ -1,0 +1,74 @@
+{#- Retroactive pay statement (services/retroactive.py) — rendered by api.retroactive_pdf.
+    One page: the salaries compared, the period, the calculation step by step (HR's
+    formula) and a line for the employee to sign. -#}
+{%- macro money(v) -%}{{ frappe.utils.fmt_money(v or 0, 2) }}{%- endmacro -%}
+{%- macro qty(v) -%}{%- set s = frappe.utils.fmt_money(v or 0, 2) -%}{{ s[:-3] if s[-2:] == "00" else s }}{%- endmacro -%}
+{%- macro d(v) -%}{% if v %}{{ frappe.utils.formatdate(v) }}{% else %}&mdash;{% endif %}{%- endmacro -%}
+<style>
+	.rt { font-family: Arial, sans-serif; font-size: 12px; color: #222; }
+	.rt h2 { margin: 0 0 2px; font-size: 16px; }
+	.rt .muted { color: #666; }
+	.rt table { width: 100%; border-collapse: collapse; }
+	.rt .kv td { padding: 2px 12px 2px 0; }
+	.rt .grid { margin-top: 12px; }
+	.rt .grid th, .rt .grid td { border: 1px solid #c9d2de; padding: 5px 6px; }
+	.rt .grid th { background: #f0f4fa; text-align: left; }
+	.rt .num { text-align: right; white-space: nowrap; }
+	.rt .tot td { background: #f0f4fa; font-weight: bold; }
+	.rt .sec { margin-top: 14px; font-weight: bold; font-size: 13px; border-bottom: 1px solid #c9d2de; padding-bottom: 2px; }
+	.rt .sign { margin-top: 48px; width: 60%; border-top: 1px solid #222; padding-top: 4px; }
+	.rt .stamp { color: #b03030; font-weight: bold; margin-top: 6px; }
+</style>
+<div class="rt">
+	<table><tr>
+		<td>
+			<div><b>{{ company or "" }}</b></div>
+			{%- if company_nif %}<div class="muted">NIF: {{ company_nif }}</div>{% endif %}
+		</td>
+		<td class="num">
+			<h2>{{ _("Retroactive Pay Statement") }}</h2>
+			<div class="muted">{{ doc.name }} &middot; {{ _(doc.status) }}</div>
+		</td>
+	</tr></table>
+	{%- if doc.status == "Cancelled" %}<div class="stamp">{{ _("CANCELLED") }}</div>{% endif %}
+
+	<table class="kv" style="margin-top:10px;">
+		<tr><td class="muted">{{ _("Employee") }}:</td><td><b>{{ doc.employee_name }}</b> ({{ doc.employee }})</td></tr>
+		<tr><td class="muted">{{ _("Period") }}:</td><td>{{ d(doc.from_date) }} &ndash; {{ d(doc.to_date) }} &middot; {{ qty(doc.months) }} {{ _("months") }}</td></tr>
+		{%- if doc.salary_slip %}
+		<tr><td class="muted">{{ _("Paid with salary slip") }}:</td><td>{{ doc.salary_slip }}{% if doc.paid_on %} &middot; {{ d(doc.paid_on) }}{% endif %}</td></tr>
+		{%- endif %}
+	</table>
+
+	<div class="sec">{{ _("Salaries compared") }}</div>
+	<table class="grid">
+		<thead><tr>
+			<th></th><th class="num">{{ _("Previous") }}</th><th class="num">{{ _("Current") }}</th>
+			<th class="num">{{ _("Difference") }}</th><th class="num">{{ _("Retroactive") }}</th>
+		</tr></thead>
+		<tbody>
+			{%- for label, old, new, retro in rows %}
+			<tr><td>{{ label }}</td><td class="num">{{ money(old) }}</td><td class="num">{{ money(new) }}</td>
+				<td class="num">{{ money((new or 0) - (old or 0)) }}</td><td class="num">{{ money(retro) }}</td></tr>
+			{%- endfor %}
+			<tr class="tot"><td>{{ _("Total") }}</td><td class="num">{{ money(old_total) }}</td><td class="num">{{ money(new_total) }}</td>
+				<td class="num">{{ money(doc.difference) }}</td><td class="num">{{ money(doc.total_retro) }}</td></tr>
+		</tbody>
+	</table>
+
+	<div class="sec">{{ _("Calculation") }}</div>
+	<table class="grid">
+		<tbody>
+			<tr><td>{{ _("Total retroactive (gross)") }} = {{ money(doc.difference) }} &times; {{ qty(doc.months) }}</td><td class="num">{{ money(doc.total_retro) }}</td></tr>
+			<tr><td>{{ _("INSS") }} = {{ money(doc.total_retro) }} &times; {{ qty(doc.inss_rate) }}%</td><td class="num">-{{ money(doc.inss_amount) }}</td></tr>
+			<tr><td>{{ _("IRT taxable amount (MC)") }} = {{ money(doc.total_retro) }} &minus; {{ money(doc.inss_amount) }}</td><td class="num">{{ money(doc.taxable_amount) }}</td></tr>
+			<tr><td>{{ _("IRT") }} = {{ money(doc.irt_parcela_fixa) }} + ({{ money(doc.taxable_amount) }} &minus; {{ money(doc.irt_excess_over) }}) &times; {{ qty(doc.irt_rate) }}%
+				<span class="muted">({{ doc.irt_table or "" }})</span></td><td class="num">-{{ money(doc.irt_amount) }}</td></tr>
+			<tr class="tot"><td>{{ _("Net Retroactive") }}</td><td class="num">{{ money(doc.net_amount) }}</td></tr>
+		</tbody>
+	</table>
+	<div class="muted" style="margin-top:6px;">{{ _("Employer INSS on the retroactive ({0}%): {1}, a company cost.").format(qty(doc.employer_inss_rate), money(doc.employer_inss_amount)) }}</div>
+	{%- if doc.notes %}<p><b>{{ _("Notes") }}:</b> {{ doc.notes }}</p>{% endif %}
+
+	<div class="sign">{{ _("Employee Signature") }}</div>
+</div>
