@@ -31,6 +31,7 @@ EDITABLE_STATUSES = ("Draft", "Rejected")
 
 class IsoftFinalSettlement(Document):
 	def validate(self):
+		self._assert_not_paying()
 		if self.docstatus == 0 and cint(self.calc_version or 0) >= settlement.CALC_VERSION:
 			self.recompute()
 		elif self.docstatus == 0 and not cint(self.calc_version or 0) and self.is_new():
@@ -83,13 +84,17 @@ class IsoftFinalSettlement(Document):
 				self.employee, getdate(self.termination_date).year) if self.termination_date else 0.0,
 			"christmas_bonus_slips": christmas.bonus_slips_in_year(
 				self.employee, getdate(self.termination_date).year) if self.termination_date else [],
+			# the vacation allowance salary slips already paid this year (vested leave allowance)
+			"vacation_allowance_paid": settlement.vacation_allowance_paid(
+				self.employee, getdate(self.termination_date).year) if self.termination_date else 0.0,
 			"supplement_months_override": self.supplement_months_override or None,
 			"seniority_years_override": self.seniority_years_override or None,
 			# Gathered here, not inside compute(): compute() is a pure function of its
 			# inputs, and this reads Attendance and the payroll history.
 			"overtime": settlement.collect_unpaid_overtime(
 				self.employee, self.company, flt(self.base),
-				self.salary_period_start, self.termination_date),
+				self.salary_period_start, self.termination_date,
+				exclude_slip=self.salary_slip),
 			"agreed_compensation": flt(self.agreed_compensation),
 			"compensation_tax_position": self.compensation_tax_position,
 			"notice_required_days": cint(self.notice_required_days),
@@ -122,6 +127,7 @@ class IsoftFinalSettlement(Document):
 		self.leave_remuneration_base = flt(leave["remuneration_base"], 2)
 		self.leave_daily_rate = flt(leave["daily_rate"], 2)
 		self.vested_leave_amount = amt("leave_vested")
+		self.vested_leave_allowance = amt("leave_vested_allowance")
 		self.proportional_leave_amount = amt("leave_proportional")
 		# The legacy fields keep meaning something for the list view and the old export.
 		self.untaken_leave_days = self.total_leave_days
@@ -187,6 +193,21 @@ class IsoftFinalSettlement(Document):
 		              "total_gross"):
 			self.set(field, res[field])
 		return res
+
+	def _assert_not_paying(self):
+		"""Once the payroll carries the settlement, its figures are what the payroll pays:
+		edits wait until the salary slip is cancelled (services/settlement_pay.py)."""
+		from isoft_angola_hr.isoft_angola_hr.services import settlement_pay
+		if self.is_new():
+			return
+		before = self.get_doc_before_save()
+		if before and before.workflow_status in settlement_pay.PAYING and not self.flags.payroll_update:
+			frappe.throw(_("Final settlement {0} is {1}{2} and can no longer be changed.").format(
+				self.name, _(before.workflow_status),
+				_(" by salary slip {0}: cancel that slip first").format(before.salary_slip)
+				if before.salary_slip else ""), title=_("Settlement Locked"))
+		if before and not self.flags.payroll_update:
+			settlement_pay.assert_not_in_approved_payroll(self.name)
 
 	def _stamp_overrides(self):
 		"""A derived legal quantity may be overridden, but never anonymously."""

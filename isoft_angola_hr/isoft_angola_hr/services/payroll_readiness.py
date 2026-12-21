@@ -275,13 +275,25 @@ def _eligible_employees(company, start, end, department=None, branch=None, desig
 		# A payroll run's own employees: the approval gate asks about them alone, so an
 		# 80-employee run is not assessed against the whole company on every approval.
 		filters["name"] = ("in", list(employees) or [""])
-	return frappe.get_all(
-		"Employee", filters=filters,
-		fields=["name", "employee_name", "department", "designation", "date_of_joining",
-		        "relieving_date", "custom_nif", "custom_inss_number", "custom_iban",
-		        "salary_mode", "custom_foreign_national"],
-		order_by="employee_name", limit_page_length=5000,
-	)
+	fields = ["name", "employee_name", "department", "designation", "date_of_joining",
+	          "relieving_date", "custom_nif", "custom_inss_number", "custom_iban",
+	          "salary_mode", "custom_foreign_national"]
+	rows = frappe.get_all("Employee", filters=filters, fields=fields,
+	                      order_by="employee_name", limit_page_length=5000)
+	# An employee whose approved final settlement the payroll pays is on it even when
+	# already marked Left (services/settlement_pay.py), so they are checked too.
+	from isoft_angola_hr.isoft_angola_hr.services import settlement_pay
+	due = settlement_pay.employees_due(company, end) - {r.name for r in rows}
+	if employees is not None:
+		due &= set(employees)
+	if due:
+		extra = dict(filters, name=("in", list(due)))
+		extra.pop("status", None)
+		rows = sorted(rows + frappe.get_all("Employee", filters=extra, fields=fields),
+		              key=lambda r: (r.employee_name or "").lower())
+	# One whose final days a settlement already paid is not on it at all.
+	settled = settlement_pay.settled_employees(company, start, end)
+	return [r for r in rows if r.name not in settled]
 
 
 def _pending_occurrences(company, start, end):

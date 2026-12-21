@@ -55,6 +55,9 @@ COMPONENT_CODES = {
 	"RSA": "R201",
 	"RST": "R204",
 	"RSS": "D01",
+	# Final settlement (services/settlement_pay.py): its deductions carry the usual codes.
+	"FSS": "D01",
+	"FSA": "D40",
 	# IRT deliberately has no entry: the reference receipt carries no IRT line, so its
 	# printed code is unconfirmed. Until it is, the row falls back to the abbreviation
 	# "IRT", which is legible, rather than to an invented number.
@@ -100,6 +103,15 @@ RETRO_LABELS = {
 	"RST": "Retroactive transport allowance",
 	"RSS": "INSS",
 	"RIRT": "IRT",
+}
+
+#: Descriptions of the final settlement block's deduction lines (HR, December 2026). Its
+#: earnings print as one "Gross settlement" line, as on HR's receipt.
+FS_LABELS = {
+	"FSS": "INSS",
+	"FSI": "IRT",
+	"FSA": "Salary Advance",
+	"FSD": "Other deductions",
 }
 
 #: The two copies printed back to back, in order. ``label`` is a msgid, translated when
@@ -430,7 +442,7 @@ def _lines(doc):
 	"Total Remun." in the Retenção IRT box.
 	"""
 	earnings, deductions, memos = [], [], []
-	retro = []
+	retro, settlement = [], []
 
 	for side, rows in (("earning", doc.get("earnings")), ("deduction", doc.get("deductions"))):
 		for row in rows or []:
@@ -465,6 +477,14 @@ def _lines(doc):
 				line["side"] = side
 				retro.append(line)
 				continue
+			if abbr in engine.FS_ABBRS:
+				# the final settlement block: paid instead of the salary, printed apart
+				line["side"] = side
+				line["abbr"] = abbr
+				if abbr in FS_LABELS:
+					line["label"] = _(FS_LABELS[abbr], context=TRANSLATION_CONTEXT)
+				settlement.append(line)
+				continue
 			if cint(row.get("do_not_include_in_total")):
 				if abbr == TAXABLE_INCOME_ABBR:
 					continue
@@ -475,7 +495,34 @@ def _lines(doc):
 			else:
 				deductions.append(line)
 
-	return earnings, deductions, memos, retro
+	return earnings, deductions, memos, retro, settlement
+
+
+def _settlement_block(doc, lines):
+	"""The receipt's Final Settlement block: one gross line (as on HR's receipt), then its
+	deductions, ending on the net the Summary adds to the net salary."""
+	gross = flt(sum(r["amount"] for r in lines if r["side"] == "earning"), 2)
+	deductions = [r for r in lines if r["side"] == "deduction"]
+	total_ded = flt(sum(r["amount"] for r in deductions), 2)
+	rows = []
+	if gross:
+		term = doc.get("fs_termination_date")
+		rows.append({"code": "", "side": "earning", "amount": gross,
+		             "label": (_("Gross settlement (termination {0})", context=TRANSLATION_CONTEXT).format(
+			             frappe.utils.formatdate(term)) if term
+		                       else _("Gross settlement", context=TRANSLATION_CONTEXT))})
+	order = {"FSS": 0, "FSI": 1, "FSA": 2, "FSD": 3}
+	rows += sorted(deductions, key=lambda r: order.get(r.get("abbr"), 9))
+	return {
+		"show": bool(lines),
+		"name": doc.get("final_settlement"),
+		"lines": rows,
+		"gross": gross,
+		"inss": flt(_component_amount(doc.get("deductions"), "FSS")),
+		"irt": flt(_component_amount(doc.get("deductions"), "FSI")),
+		"deductions": total_ded,
+		"net": flt(gross - total_ded, 2),
+	}
 
 
 def _component_amount(rows, abbr):
@@ -665,7 +712,8 @@ def get_context(doc):
 	# When a document object is passed the print pipeline has already enforced access;
 	# re-checking here would break legitimate system-context rendering (scheduled emails).
 
-	earnings, deductions, memos, retro_lines = _lines(doc)
+	earnings, deductions, memos, retro_lines, fs_lines = _lines(doc)
+	fs = _settlement_block(doc, fs_lines)
 
 	total_earnings = flt(sum(r["amount"] for r in earnings))
 	total_deductions = flt(sum(r["amount"] for r in deductions))
@@ -678,10 +726,11 @@ def get_context(doc):
 	retro_irt = flt(_component_amount(doc.get("deductions"), "RIRT"))
 	retro_net = flt(retro_gross - retro_ded, 2)
 
+	# A final settlement rides on them the same way, in its own block (HR, Dec 2026).
 	to_receive = flt(doc.get("net_pay"))
-	gross = flt(flt(doc.get("gross_pay")) - retro_gross, 2)
-	total_deduction = flt(flt(doc.get("total_deduction")) - retro_ded, 2)
-	net = flt(to_receive - retro_net, 2)
+	gross = flt(flt(doc.get("gross_pay")) - retro_gross - fs["gross"], 2)
+	total_deduction = flt(flt(doc.get("total_deduction")) - retro_ded - fs["deductions"], 2)
+	net = flt(to_receive - retro_net - fs["net"], 2)
 
 	# The printed columns must reconcile with the stored totals. If they do not, the slip
 	# holds a component the receipt is filtering out (or a stale total): surface it rather
@@ -736,13 +785,16 @@ def get_context(doc):
 			if line["code"] == _code_for("HEX"):
 				line["hours"] = flt(overtime.get("hours"))
 	irt_retido = _component_amount(doc.get("deductions"), IRT_ABBR) or flt(
-		flt(doc.get("irt_amount")) - retro_irt, 2)
+		flt(doc.get("irt_amount")) - retro_irt - fs["irt"], 2)
 	inss_retido = (_component_amount(doc.get("deductions"), INSS_ABBR)
-	               or flt(flt(doc.get("ss_employee_amount")) - retro_inss, 2))
-	# the IRT / INSS boxes describe the salary; the retroactive's base is taken back out
+	               or flt(flt(doc.get("ss_employee_amount")) - retro_inss - fs["inss"], 2))
+	# the IRT / INSS boxes describe the salary; the retroactive's and the settlement's
+	# bases are taken back out
 	salary_taxable = flt(flt(doc.get("taxable_income")) - (retro_gross - retro_inss), 2) \
 		if retro_gross else flt(doc.get("taxable_income"))
-	salary_ss_base = flt(flt(doc.get("ss_base")) - (retro_gross if retro_inss else 0), 2)
+	salary_taxable = flt(salary_taxable - flt(doc.get("fs_taxable")), 2)
+	salary_ss_base = flt(flt(doc.get("ss_base")) - (retro_gross if retro_inss else 0)
+	                     - flt(doc.get("fs_ss_base")), 2)
 
 	return {
 		"company": _company_info(doc.get("company")),
@@ -766,10 +818,13 @@ def get_context(doc):
 			"irt": irt_retido,
 			"total_deductions": total_deduction,
 			"net": net,
-			# net salary + net retroactive: what the bank pays (= the slip's net_pay)
+			# net salary + net retroactive + net final settlement: what the bank pays
+			# (= the slip's net_pay)
 			"retro_net": retro_net,
+			"fs_net": fs["net"],
 			"to_receive": to_receive,
 		},
+		"settlement": fs,
 		"retro": {
 			"show": bool(retro_lines),
 			"lines": retro_lines,

@@ -209,6 +209,9 @@ scheduler_events = {
 		# Applies an approved salary change on the day it takes effect. Business logic,
 		# not a reminder — without it approved raises never reach the Salary Profile.
 		"isoft_angola_hr.isoft_angola_hr.services.salary_change.apply_due_changes",
+		# Marks Left an employee whose final settlement the payroll paid, once the
+		# termination date has passed (kept Active until then so attendance still works).
+		"isoft_angola_hr.isoft_angola_hr.services.settlement_pay.close_departed",
 	],
 }
 

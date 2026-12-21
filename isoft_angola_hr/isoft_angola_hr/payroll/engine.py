@@ -74,12 +74,38 @@ COMPONENTS = {
 	"RSS": {"name": "Retroativo - Segurança Social", "kind": "deduction", "prorate": False,
 	        "account_of": "CTSS3"},
 	"RIRT": {"name": "Retroativo - IRT", "kind": "deduction", "prorate": False, "account_of": "IRT"},
+	# Final settlement (services/settlement_pay.py, HR December 2026): an approved
+	# settlement paid by the payroll, in a block of its own, REPLACING that month's salary.
+	# Booked on the existing accounts (Finance, December 2026): salary, leave, notice and the
+	# compensation on the base salary account, the vacation allowances on Férias, the
+	# Christmas bonus on Natal, overtime on Horas Extras.
+	"FSB": {"name": "Rescisão - Salário e Férias", "kind": "earning", "in_gross": True,
+	        "ss_base": True, "prorate": False, "account_of": "SB"},
+	"FSF": {"name": "Rescisão - Subsídio de Férias", "kind": "earning", "in_gross": True,
+	        "ss_base": False, "prorate": False, "account_of": "SFE"},
+	"FSN": {"name": "Rescisão - Subsídio de Natal", "kind": "earning", "in_gross": True,
+	        "ss_base": True, "prorate": False, "account_of": "SNA"},
+	"FSH": {"name": "Rescisão - Horas Extras", "kind": "earning", "in_gross": True,
+	        "ss_base": True, "prorate": False, "account_of": "HEX"},
+	"FSC": {"name": "Rescisão - Indemnização", "kind": "earning", "in_gross": True,
+	        "ss_base": False, "prorate": False, "account_of": "SB"},
+	"FSS": {"name": "Rescisão - Segurança Social", "kind": "deduction", "prorate": False,
+	        "account_of": "CTSS3"},
+	"FSI": {"name": "Rescisão - IRT", "kind": "deduction", "prorate": False, "account_of": "IRT"},
+	"FSA": {"name": "Rescisão - Adiantamento", "kind": "deduction", "prorate": False,
+	        "account_of": "ADT"},
+	# notice owed by the worker (artigo 305.º n.º 2) and other deductions: they reduce the
+	# salary cost, so they credit the base salary account
+	"FSD": {"name": "Rescisão - Outros Descontos", "kind": "deduction", "prorate": False,
+	        "account_of": "SB"},
 }
 
 #: Retroactive rows: slip line code and the key of the retroactive totals it carries.
 RETRO_EARNINGS = (("RSB", "base"), ("RSA", "food"), ("RST", "transport"))
 RETRO_DEDUCTIONS = (("RSS", "inss"), ("RIRT", "irt"))
 RETRO_ABBRS = frozenset(a for a, _k in RETRO_EARNINGS + RETRO_DEDUCTIONS)
+#: Final settlement rows (services/settlement_pay.py).
+FS_ABBRS = frozenset(("FSB", "FSF", "FSN", "FSH", "FSC", "FSS", "FSI", "FSA", "FSD"))
 
 
 def account_abbr(abbr):
@@ -569,4 +595,55 @@ def merge_retroactive(res, retro):
 	res["employer_cost"] = flt(flt(res.get("employer_cost")) + gross + employer, 2)
 	res["irt_amount"] = flt(flt(res.get("irt_amount")) + irt, 2)
 	res["retroactive"] = dict(retro)
+	return res
+
+
+def settlement_only_inputs(inputs):
+	"""The salary inputs of a slip whose month is paid by a final settlement.
+
+	The settlement already pays the salary of the final days, the overtime not yet paid
+	and the advance recovery, so the regular salary on that slip is nothing: no paid days,
+	no absences, no variable pay, no advance instalment. One working day stands in for the
+	period so the engine's proration guard is satisfied however few days the employee
+	still had in it (none, when they left before the period started)."""
+	out = dict(inputs)
+	out.update({
+		"payment_days": 0.0, "total_working_days": max(flt(inputs.get("total_working_days")), 1.0),
+		"absent_days": 0.0, "absent_hours": 0.0, "late_minutes": 0.0,
+		"productivity_bonus": 0.0, "overtime_hours": 0, "overtime_amount": 0.0,
+		"adiantamento": 0.0, "ferias_amount": 0.0, "natal_amount": 0.0,
+		"advance_recovery": 0.0,
+	})
+	return out
+
+
+def merge_settlement(res, fs):
+	"""Add a final settlement block to a computed salary slip (``compute_slip`` result).
+
+	``fs`` is services/settlement_pay.block(): its slip rows (``earnings`` / ``deductions``
+	as (abbr, amount) pairs) and totals — ``gross``, ``inss``, ``irt``, ``net``,
+	``employer_inss``, ``taxable`` (the settlement's IRT base) and ``ss_base``. Like a
+	retroactive, the slip's totals include it, so the bank file pays it with the salary,
+	and the ledger, the reconciliation and the declarations see it."""
+	if not fs:
+		return res
+	for abbr, amount in fs["earnings"]:
+		res["earnings"].append({"abbr": abbr, "salary_component": COMPONENTS[abbr]["name"],
+		                        "amount": flt(amount, 2), "do_not_include_in_total": 0})
+	for abbr, amount in fs["deductions"]:
+		res["deductions"].append({"abbr": abbr, "salary_component": COMPONENTS[abbr]["name"],
+		                          "amount": flt(amount, 2)})
+	employer = flt(fs.get("employer_inss"), 2)
+	res["gross_pay"] = flt(res["gross_pay"] + flt(fs["gross"]), 2)
+	res["total_deduction"] = flt(res["total_deduction"] + flt(fs["total_deductions"]), 2)
+	res["net_pay"] = flt(res["gross_pay"] - res["total_deduction"], 2)
+	res["has_negative_net"] = res["net_pay"] < 0
+	res["taxable_income"] = flt(flt(res.get("taxable_income")) + flt(fs.get("taxable")), 2)
+	res["ss_base"] = flt(flt(res.get("ss_base")) + flt(fs.get("ss_base")), 2)
+	res["ss_employee_amount"] = flt(flt(res.get("ss_employee_amount")) + flt(fs["inss"]), 2)
+	res["ss_employer_amount"] = flt(flt(res.get("ss_employer_amount")) + employer, 2)
+	res["employer_cost"] = flt(flt(res.get("employer_cost")) + flt(fs["gross"]) + employer, 2)
+	res["irt_amount"] = flt(flt(res.get("irt_amount")) + flt(fs["irt"]), 2)
+	res["advance_recovered"] = flt(flt(res.get("advance_recovered")) + flt(fs.get("advance")), 2)
+	res["settlement"] = dict(fs)
 	return res

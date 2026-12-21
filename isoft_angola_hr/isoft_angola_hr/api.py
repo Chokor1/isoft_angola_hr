@@ -25,6 +25,7 @@ from isoft_angola_hr.isoft_angola_hr.services import production_readiness
 from isoft_angola_hr.isoft_angola_hr.services import payroll_workflow as wf
 from isoft_angola_hr.isoft_angola_hr.services import payroll_accounts
 from isoft_angola_hr.isoft_angola_hr.services import retroactive
+from isoft_angola_hr.isoft_angola_hr.services import settlement_pay
 from isoft_angola_hr.isoft_angola_hr.services import payroll_approval as approval
 from isoft_angola_hr.isoft_angola_hr.services import permissions as perms
 from isoft_angola_hr.isoft_angola_hr.services import angola_labour_law as law
@@ -1099,6 +1100,8 @@ PREVIEW_COLUMNS = [
 	{"key": "ss_employer", "label": "INSS Entidade Patronal", "money": 1, "input": 0},
 	{"key": "irt", "label": "IRT", "money": 1, "input": 0},
 	{"key": "gross_pay", "label": "Gross", "money": 1, "input": 0},
+	# an approved final settlement paid instead of the salary (services/settlement_pay.py)
+	{"key": "settlement_net", "label": "Final Settlement", "money": 1, "input": 0},
 	# pending retroactive pay the slip will add (services/retroactive.py); in Gross/Net too
 	{"key": "retro_net", "label": "Net Retroactive", "money": 1, "input": 0},
 	{"key": "net_pay", "label": "Net", "money": 1, "input": 0},
@@ -1124,11 +1127,21 @@ def get_preview_columns():
 			m["visible"] = 0 if c.get("visible") in (0, "0", False) else 1
 			ordered.append(m)
 			seen.add(key)
-	for c in PREVIEW_COLUMNS:
-		if c["key"] not in seen:
-			m = dict(c)
-			m["visible"] = 1
-			ordered.append(m)
+	# A column added since the order was saved goes after its canonical predecessor, not at
+	# the end (the Final Settlement column belongs between Gross and Net Retroactive).
+	for i, c in enumerate(PREVIEW_COLUMNS):
+		if c["key"] in seen:
+			continue
+		m = dict(c)
+		m["visible"] = 1
+		at = len(ordered)
+		for prev in reversed(PREVIEW_COLUMNS[:i]):
+			pos = next((k for k, o in enumerate(ordered) if o["key"] == prev["key"]), None)
+			if pos is not None:
+				at = pos + 1
+				break
+		ordered.insert(at, m)
+		seen.add(c["key"])
 	_label_days_column(ordered)
 	return ordered
 
@@ -1235,10 +1248,20 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 	for f, v in (("department", department), ("branch", branch), ("designation", designation)):
 		if v:
 			filters[f] = v
-	emps = frappe.get_all("Employee", filters=filters,
-	                      fields=["name", "employee_name", "department", "designation", "date_of_joining",
-	                              "company"],
+	emp_fields = ["name", "employee_name", "department", "designation", "date_of_joining", "company"]
+	emps = frappe.get_all("Employee", filters=filters, fields=emp_fields,
 	                      order_by="employee_name", limit_page_length=2000)
+	# An employee whose approved final settlement this payroll pays stays on it, even when
+	# HR has already marked them Left (services/settlement_pay.py).
+	due = settlement_pay.employees_due(company, end) - {e.name for e in emps}
+	if due:
+		extra = dict(filters, name=("in", list(due)))
+		extra.pop("status", None)
+		emps = sorted(emps + frappe.get_all("Employee", filters=extra, fields=emp_fields),
+		              key=lambda e: (e.employee_name or "").lower())
+	# ...and one whose final days a settlement already paid is not paid again.
+	settled = settlement_pay.settled_employees(company, start, end)
+	emps = [e for e in emps if e.name not in settled]
 	settings = engine.get_settings()
 	out = []
 	for e in emps:
@@ -1267,6 +1290,14 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 		except frappe.ValidationError as exc:
 			out.append(_exception_row(e, start, end, frappe.utils.strip_html(str(exc))))
 			continue
+		# An approved final settlement pays this employee's month instead of the salary.
+		try:
+			# Caught and shown as the row's exception: not also a pop-up per employee.
+			with wf.quiet():
+				fs_block = settlement_pay.preview_block(e.name, company or e.company, start, end)
+		except frappe.ValidationError as exc:
+			out.append(_exception_row(e, start, end, frappe.utils.strip_html(str(exc))))
+			continue
 		# Defaults: Férias is paid only when HR ticks the employee (default 0); the tick
 		# fills the full amount (ferias_full). Natal defaults to the December-prorated
 		# amount and is editable per employee.
@@ -1287,6 +1318,9 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 		              if cint(validate_attendance) and engine.component_enabled(settings, "HEX")
 		              else 0.0)
 		inp = inputs.get(e.name)
+		if fs_block:
+			# overtime, Férias, Natal, bonus and advance belong to the settlement
+			inp = {"overtime_hours": 0}
 		stale_amount = 0.0
 		if inp is None:
 			ferias_amt, natal_amt = 0.0, natal_default
@@ -1300,7 +1334,7 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 				stale_amount = inp.get("overtime_amount")
 		try:
 			overtime.assert_possible(overtime_hrs, start, end, who=e.employee_name)
-			res = engine.compute_slip(prof, {
+			slip_inputs = {
 				"productivity_bonus": flt((inp or {}).get("productivity_bonus")),
 				"overtime_hours": overtime_hrs,
 				"overtime_amount": stale_amount,
@@ -1311,13 +1345,20 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 				"late_minutes": days["late_minutes"],
 				"start_date": start, "end_date": end,
 				"inss_exempt": engine.inss_exempt(e.name),
-			}, settings=settings, on_date=end, employee=e.employee_name)
+			}
+			if fs_block and fs_block["mode"] == settlement_pay.REPLACE:
+				slip_inputs = engine.settlement_only_inputs(slip_inputs)
+			elif fs_block:
+				slip_inputs["advance_recovery"] = 0.0  # the settlement recovers it all
+			res = engine.compute_slip(prof, slip_inputs, settings=settings, on_date=end,
+			                          employee=e.employee_name)
 		except frappe.ValidationError as exc:
 			out.append(_exception_row(e, start, end, frappe.utils.strip_html(str(exc))))
 			continue
 		# Pending retroactive pay joins the salary exactly as the slip will pay it.
 		retro_block = retroactive.totals(retroactive.pending_for(e.name, company or e.company))
 		engine.merge_retroactive(res, retro_block)
+		engine.merge_settlement(res, fs_block)
 		ded = {d["abbr"]: d["amount"] for d in res["deductions"]}
 		# Base / food / transport are shown NET of absences (the engine already took them
 		# off). Absence value = what came off the basic salary: the priced absences and late
@@ -1342,7 +1383,8 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 			"transport": transport_net, "absence": absence_value,
 			# the breakdown behind the absence value, so the screen shows how it was reached
 			"absences": res["absences"],
-			"total_working_days": twd, "payment_days": pay_days,
+			"total_working_days": twd,
+			"payment_days": 0 if fs_block and fs_block["mode"] == settlement_pay.REPLACE else pay_days,
 			"productivity_bonus": flt((inp or {}).get("productivity_bonus")),
 			"overtime_hours": res["overtime"]["hours"],
 			"overtime_amount": res["overtime"]["total"],
@@ -1351,14 +1393,24 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 			"adiantamento": flt((inp or {}).get("adiantamento")),
 			"vacation": flt(ferias_amt), "ferias_full": flt(ferias_full),
 			"christmas": flt(natal_amt), "natal_default": flt(natal_default),
-			"taxable_income": res["taxable_income"], "ss": flt(ded.get("CTSS3")) + flt(ded.get("RSS")),
+			"taxable_income": res["taxable_income"],
+			"ss": flt(ded.get("CTSS3")) + flt(ded.get("RSS")) + flt(ded.get("FSS")),
 			"ss_employer": flt(res.get("ss_employer_amount")),
 			"employer_cost": flt(res.get("employer_cost")),
-			"irt": flt(ded.get("IRT")) + flt(ded.get("RIRT")), "gross_pay": res["gross_pay"],
+			"irt": flt(ded.get("IRT")) + flt(ded.get("RIRT")) + flt(ded.get("FSI")),
+			"gross_pay": res["gross_pay"],
 			"retroactive": ({"names": retro_block["names"], "gross": retro_block["gross"],
 			                 "inss": retro_block["inss"], "irt": retro_block["irt"],
 			                 "net": retro_block["net"]} if retro_block else None),
 			"retro_net": flt((retro_block or {}).get("net")),
+			# the approved final settlement the slip will pay instead of the salary
+			"settlement": ({"name": fs_block["name"], "gross": fs_block["gross"],
+			                "inss": fs_block["inss"], "irt": fs_block["irt"],
+			                "other_deductions": fs_block["other_deductions"],
+			                "net": fs_block["net"], "mode": fs_block["mode"],
+			                "termination_date": str(fs_block["termination_date"] or "")}
+			               if fs_block else None),
+			"settlement_net": flt((fs_block or {}).get("net")),
 			"total_deduction": res["total_deduction"], "net_pay": res["net_pay"],
 			# Calculated so HR can see it, but blocked from submission and bank export.
 			"blocked": 1 if res.get("has_negative_net") else 0,
@@ -1990,6 +2042,7 @@ def _post_salary_payment(slips, payment_account=None, posting_date=None, bank_re
 		slip.db_set("payment_entry", je.name)
 	# the retroactives these slips carry are now paid
 	retroactive.refresh(slips=[slip.name for slip in slips])
+	settlement_pay.refresh(slips=[slip.name for slip in slips])
 	return je.name
 
 
@@ -2035,6 +2088,7 @@ def unlink_cancelled_payroll_entry(doc, method=None):
 	if unpaid:
 		# a paid retroactive goes back to In Payroll with its payment
 		retroactive.refresh(slips=unpaid)
+		settlement_pay.refresh(slips=unpaid)
 
 
 def _entry_slip_names(name, employees=None):
@@ -3011,6 +3065,7 @@ def settlement_preview(data):
 		inputs["inss_exempt"] = engine.inss_exempt(d.get("employee"))
 		inputs["christmas_bonus_paid"] = christmas.paid_in_year(d.get("employee"), year)
 		inputs["christmas_bonus_slips"] = christmas.bonus_slips_in_year(d.get("employee"), year)
+		inputs["vacation_allowance_paid"] = fs.vacation_allowance_paid(d.get("employee"), year)
 	res = fs.compute(inputs)
 	res["payment_deadline"] = fs.payment_deadline(d.get("termination_date"),
 	                                              d.get("reason_key") or None)
@@ -3051,7 +3106,8 @@ _SETTLEMENT_DERIVED = [
 	"vacation_monthly", "vacation_allowance", "christmas_monthly", "christmas_bonus",
 	"leave_daily_rate", "untaken_leave_amount", "total_gross", "docstatus",
 	"calc_version", "proportional_leave_days", "total_leave_days",
-	"leave_remuneration_base", "vested_leave_amount", "proportional_leave_amount",
+	"leave_remuneration_base", "vested_leave_amount", "vested_leave_allowance",
+	"proportional_leave_amount", "salary_slip", "payroll_entry",
 	"supplement_months", "seniority_years", "compensation_amount", "compensation_article",
 	"compensation_status", "compensation_formula", "notice_amount", "inss_base_amount",
 	"inss_amount", "irt_base_amount", "irt_amount", "advance_recovered",
@@ -3088,14 +3144,19 @@ def update_settlement(name, data):
 	_guard(perms.PAYROLL_PREPARE)
 	d = _json_arg(data, "data", default={})
 	doc = frappe.get_doc("Isoft Final Settlement", name)
-	if doc.docstatus != 0 or doc.workflow_status not in ("Draft", "Rejected"):
-		frappe.throw(_("Only a draft or rejected settlement can be edited. This one is {0}.")
-		             .format(doc.workflow_status or _("submitted")))
+	# An approved settlement no payroll has paid yet may still be corrected: it goes back
+	# to Draft and needs approving again (HR, December 2026).
+	if doc.docstatus != 0 or doc.workflow_status not in _FS_EDITABLE:
+		frappe.throw(_("Only a draft, rejected or approved (not yet paid) settlement can be "
+		               "edited. This one is {0}.").format(_(doc.workflow_status or "submitted")))
+	settlement_pay.assert_not_in_approved_payroll(name)
 	for f in _SETTLEMENT_FIELDS:
 		if f in d:
 			doc.set(f, d.get(f))
 	doc.workflow_status = "Draft"
 	doc.rejection_reason = None
+	# whatever was approved before is no longer what is on the record
+	doc.approved_by = doc.approved_at = None
 	doc.save()
 	return doc.name
 
@@ -3103,6 +3164,7 @@ def update_settlement(name, data):
 @frappe.whitelist()
 def list_settlements(company=None, employee=None):
 	_guard()
+	settlement_pay.refresh()
 	conds = ["1=1"]
 	vals = []
 	if company:
@@ -3178,6 +3240,19 @@ def get_settlement(name):
 	out["payment_deadline"] = fs.payment_deadline(
 		doc.termination_date, doc.reason_key or law.LEGACY_REASON_MAP.get(doc.reason or ""))
 	out["actions"] = _settlement_actions(doc)
+	# Approved and waiting for the payroll: say now if the payroll will refuse it, rather
+	# than when HR runs the payroll (services/settlement_pay.py).
+	if doc.workflow_status == settlement_pay.APPROVED and not out["is_legacy"]:
+		try:
+			with wf.quiet():     # shown as the flag below, not also as a pop-up
+				settlement_pay.block(doc.name)
+		except frappe.ValidationError as exc:
+			out["flags"] = [{"code": "FS-PAYROLL", "level": "blocking",
+			                 "message": frappe.utils.strip_html(str(exc))}] + list(out.get("flags") or [])
+	if doc.workflow_status in settlement_pay.PAYING or doc.workflow_status == settlement_pay.APPROVED:
+		out["payroll"] = {"salary_slip": doc.salary_slip, "payroll_entry": doc.payroll_entry,
+		                  "paid_on": str(doc.paid_on) if doc.paid_on else None,
+		                  "waiting": doc.workflow_status == settlement_pay.APPROVED}
 	return out
 
 
@@ -3217,6 +3292,9 @@ def _legacy_lines(doc):
 # --------------------------------------------------------------------------- #
 # Final Settlement workflow — reuses the payroll roles, invents none
 # --------------------------------------------------------------------------- #
+#: States in which HR may still edit a settlement (an approved one goes back to Draft).
+_FS_EDITABLE = ("Draft", "Rejected", "Approved")
+
 #: state -> (action label, permission action, next state)
 _FS_TRANSITIONS = {
 	"submit_for_approval": (("Draft", "Rejected"), perms.PAYROLL_SUBMIT_FOR_APPROVAL, "Pending Approval"),
@@ -3262,13 +3340,15 @@ def _settlement_actions(doc):
 		if action == "approve" and _fs_approval_refusal(doc):
 			continue
 		out.append(action)
-	if state in ("Draft", "Rejected") and perms.can(perms.PAYROLL_PREPARE):
+	if state in _FS_EDITABLE and perms.can(perms.PAYROLL_PREPARE):
 		out.append("edit")
-		out.append("recalculate")
+		if state != "Approved":
+			out.append("recalculate")
 	# Cancel and delete need the same authority. Offering a button that the server will
 	# always refuse is its own kind of dishonesty, so neither is rendered without it.
-	if perms.can(perms.PAYROLL_CANCEL):
-		if state not in ("Paid", "Cancelled"):
+	# A settlement a payroll is paying (In Payroll, Paid) is neither: cancel the slip.
+	if perms.can(perms.PAYROLL_CANCEL) and state not in settlement_pay.PAYING:
+		if state != "Cancelled":
 			out.append("cancel")
 		out.append("delete")
 	return out
@@ -3384,6 +3464,7 @@ def submit_settlement(name):
 def cancel_settlement(name):
 	_guard()
 	doc = frappe.get_doc("Isoft Final Settlement", name)
+	_assert_fs_not_paying(doc)
 	if doc.docstatus == 1:
 		doc.cancel()
 	else:
@@ -3397,11 +3478,21 @@ def cancel_settlement(name):
 def delete_settlement(name):
 	_guard(perms.PAYROLL_CANCEL)
 	doc = frappe.get_doc("Isoft Final Settlement", name)
+	_assert_fs_not_paying(doc)
 	if doc.docstatus == 1:
 		doc.cancel()
 	frappe.delete_doc("Isoft Final Settlement", name, force=1)
 	frappe.db.commit()
 	return True
+
+
+def _assert_fs_not_paying(doc):
+	"""A settlement the payroll is paying, or one on a payroll sent for approval, stays."""
+	if doc.workflow_status in settlement_pay.PAYING:
+		frappe.throw(_("Final settlement {0} is {1} by salary slip {2}. Cancel that salary slip "
+		               "first.").format(doc.name, _(doc.workflow_status), doc.salary_slip or "—"),
+		             title=_("Settlement Locked"))
+	settlement_pay.assert_not_in_approved_payroll(doc.name)
 
 
 @frappe.whitelist()

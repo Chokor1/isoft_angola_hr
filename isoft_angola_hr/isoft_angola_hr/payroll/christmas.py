@@ -144,7 +144,8 @@ def exclusion_reason(employee, year):
 		return _("the Christmas bonus was paid on salary slip {0}").format(on_salary[0])
 	settled = frappe.db.sql_list(
 		"""select name from `tabIsoft Final Settlement`
-		where employee=%s and docstatus=1 and year(termination_date)=%s
+		where employee=%s and (docstatus=1 or workflow_status in ('In Payroll', 'Paid'))
+		  and year(termination_date)=%s
 		  and ifnull(christmas_bonus, 0) > 0 limit 1""", (employee.get("name"), int(year)))
 	if settled:
 		return _("the Christmas bonus was paid by final settlement {0}").format(settled[0])

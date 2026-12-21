@@ -349,6 +349,28 @@ def refresh_balance(advance_name):
 	return outstanding
 
 
+def open_plan(employee, exclude_slip=None):
+	"""Every instalment still owed, oldest first — the plan a final settlement recovers
+	from (services/settlement_pay.py): it takes the whole outstanding balance at once, not
+	the one instalment due this month that :func:`due_recovery` returns."""
+	rows = frappe.db.sql(
+		"""select a.name as advance, i.name as installment, i.amount, i.recovered, i.salary_slip
+		from `tabIsoft Salary Advance` a
+		join `tabIsoft Advance Installment` i
+		  on i.parent = a.name and i.parenttype = 'Isoft Salary Advance'
+		where a.employee = %s and a.status in ('Disbursed', 'Recovering')
+		  and i.status in ('Pending', 'Partial')
+		order by i.period_start, i.idx""", employee, as_dict=True)
+	out = []
+	for r in rows:
+		if r.salary_slip and r.salary_slip != exclude_slip:
+			continue
+		remaining = flt(flt(r.amount) - flt(r.recovered), 2)
+		if remaining > 0:
+			out.append({"advance": r.advance, "installment": r.installment, "amount": remaining})
+	return out
+
+
 def outstanding_for(employee):
 	"""Total still owed by an employee — used by the final settlement and the reports."""
 	value = frappe.db.sql(

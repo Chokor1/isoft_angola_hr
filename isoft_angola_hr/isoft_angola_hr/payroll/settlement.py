@@ -229,7 +229,8 @@ def _salary_due(inp, flags):
 # --------------------------------------------------------------------------- #
 # Annual leave — artigo 212.º priced on the artigo 213.º base
 # --------------------------------------------------------------------------- #
-def collect_unpaid_overtime(employee, company, base, period_start, termination_date):
+def collect_unpaid_overtime(employee, company, base, period_start, termination_date,
+                            exclude_slip=None):
 	"""Approved overtime that has not yet been paid, up to the termination date.
 
 	NOT pure and deliberately outside :func:`compute` — it reads Attendance and the
@@ -255,10 +256,13 @@ def collect_unpaid_overtime(employee, company, base, period_start, termination_d
 	# Everything the last submitted slip covered is already paid for.
 	# Salary slips only: a Christmas bonus slip shares the December salary period but pays
 	# no overtime, so it must not mark December's overtime as paid.
+	# ``exclude_slip``: the slip paying this settlement (services/settlement_pay.py) paid
+	# the overtime THROUGH the settlement, so it does not mark it as already paid.
 	last_paid = frappe.db.sql(
 		"""select max(end_date) from `tabIsoft Salary Slip`
-		where employee = %s and docstatus = 1 and ifnull(run_type, 'Salary') = 'Salary'""",
-		employee)[0][0]
+		where employee = %s and docstatus = 1 and ifnull(run_type, 'Salary') = 'Salary'
+		  and name != %s""",
+		(employee, exclude_slip or ""))[0][0]
 	start = add_days(getdate(last_paid), 1) if last_paid else getdate(period_start or term)
 	if start > term:
 		start = term
@@ -413,6 +417,9 @@ def _leave_lines(inp, flags):
 			note=rate_note, irt=True, inss=True, key="leave_vested"))
 		lines[-1]["rate_basis_kind"] = rate_basis
 		lines[-1]["rate_article"] = rate_article
+		allowance = _vested_allowance_line(inp)
+		if allowance:
+			lines.append(allowance)
 	if ent["proportional_days"]:
 		f = _formula(ent["proportional_days"])
 		lines.append(_line(
@@ -442,6 +449,56 @@ def _leave_lines(inp, flags):
 	ent["rate_basis_kind"] = rate_basis
 	ent["rate_article"] = rate_article
 	return lines, ent
+
+
+def vacation_allowance_paid(employee, year):
+	"""The vacation allowance (Férias, SFE) salary slips already paid in ``year``.
+
+	NOT pure — :meth:`IsoftFinalSettlement.inputs` gathers it and passes it in, as it does
+	the Christmas bonus already paid. Salary runs only: the Christmas bonus run pays none.
+	"""
+	return flt(frappe.db.sql(
+		"""select ifnull(sum(subsidio_ferias), 0) from `tabIsoft Salary Slip`
+		where employee = %s and docstatus = 1 and ifnull(run_type, 'Salary') = 'Salary'
+		  and year(end_date) = %s""", (employee, cint(year)))[0][0], 2)
+
+
+def _vested_allowance_line(inp):
+	"""The vacation allowance that goes with the vested leave not taken (HR, December 2026).
+
+	Leave vests on 1 January for the previous year's work (artigo 201.º n.º 2) and its
+	vacation gratification — artigo 238.º n.º 1 al. a), a percentage of the salário-base —
+	is paid with that leave. A worker who leaves before taking it is owed it with the leave
+	itself (artigo 212.º n.º 1), in full: it is not a per-day amount. A vacation allowance
+	a salary slip already paid in the termination year was this one, so it is deducted
+	and never clawed back below zero. Taxed for IRT, outside the INSS base, as SFE is.
+	"""
+	rate = flt(inp.get("ferias_rate"))
+	if not rate:
+		return None
+	base = flt(inp["base"])
+	amount = _r2(base * rate / 100.0)
+	formula = "{0} × {1}%".format(_money(base), _money(rate))
+	formula_check = None
+	paid = _r2(inp.get("vacation_allowance_paid"))
+	note = _("Vacation allowance of the leave that vested on 1 January and was not taken: "
+	         "{0}% of the base salary, paid in full with that leave.").format(_money(rate))
+	if paid:
+		due = _r2(max(0.0, amount - paid))
+		formula_check = "{0} - {1}".format(formula, _money(paid)) if due else None
+		formula = "{0} − {1} ({2})".format(formula, _money(paid), _("already paid"))
+		note += " " + _("{0} was already paid as vacation allowance on a salary slip this "
+		                "year; {1} remains due.").format(_money(paid), _money(due))
+		amount = due
+	if rate != law.VACATION_ALLOWANCE_MIN_PCT:
+		note += _(" The percentage is above the statutory minimum — a contractual or "
+		          "collective enhancement.")
+	return _line(
+		SEC_LEAVE, _("Vested leave, allowance"), amount,
+		"law" if rate == law.VACATION_ALLOWANCE_MIN_PCT else "company",
+		formula=formula, formula_check=formula_check,
+		article="Artigo 212.º n.º 1 / Artigo 238.º n.º 1 al. a)", note=note,
+		irt=True, inss=False, key="leave_vested_allowance")
 
 
 # --------------------------------------------------------------------------- #

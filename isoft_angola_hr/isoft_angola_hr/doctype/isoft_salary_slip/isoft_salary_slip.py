@@ -14,6 +14,7 @@ from isoft_angola_hr.isoft_angola_hr.payroll import christmas, engine
 from isoft_angola_hr.isoft_angola_hr.services import advances
 from isoft_angola_hr.isoft_angola_hr.services import overtime
 from isoft_angola_hr.isoft_angola_hr.services import retroactive
+from isoft_angola_hr.isoft_angola_hr.services import settlement_pay
 from isoft_angola_hr.isoft_angola_hr.services import payroll_workflow as wf
 
 
@@ -278,6 +279,8 @@ class IsoftSalarySlip(Document):
 		advances.release_recovery(self)
 		# and the retroactives it was paying are owed again
 		retroactive.release(self)
+		# and the final settlement is approved and waiting again (the employee reopened)
+		settlement_pay.release(self)
 		for field, label in (("journal_entry", _("accrual Journal Entry")),
 		                     ("payment_entry", _("payment Journal Entry"))):
 			name = self.get(field)
@@ -370,6 +373,18 @@ class IsoftSalarySlip(Document):
 			self.employee, self.start_date, self.end_date, exclude_slip=self.name)
 		inputs["advance_recovery"] = due
 		inputs["inss_exempt"] = engine.inss_exempt(self.employee)
+		# An approved final settlement (services/settlement_pay.py) is paid with this slip.
+		# It holds the unpaid overtime and the whole advance recovery, so the salary takes
+		# neither; when its salary days cover this period it pays the month instead of the
+		# salary (REPLACE), when they come after it the salary is paid as usual (ADD).
+		settlement_pay.assert_not_settled(self)
+		fs_block = self._settlement_block()
+		if fs_block:
+			if fs_block["mode"] == settlement_pay.REPLACE:
+				inputs = engine.settlement_only_inputs(inputs)
+			else:
+				inputs = dict(inputs, advance_recovery=0.0)
+			self._advance_plan = advances.open_plan(self.employee, exclude_slip=self.name)
 		res = engine.compute_slip(profile, inputs, settings=settings, on_date=self.end_date,
 		                          employee=self.employee_name or self.employee)
 		# Pending retroactive pay (services/retroactive.py) is paid with this salary, in a
@@ -378,6 +393,10 @@ class IsoftSalarySlip(Document):
 		block = retroactive.totals(retroactive.for_slip(self))
 		engine.merge_retroactive(res, block)
 		retroactive.write_to_slip(self, block)
+		engine.merge_settlement(res, fs_block)
+		settlement_pay.write_to_slip(self, fs_block)
+		if fs_block and fs_block["mode"] == settlement_pay.REPLACE:
+			self.payment_days = 0  # no salary days: the settlement paid them
 
 		self.set("earnings", [])
 		for e in res["earnings"]:
@@ -416,6 +435,28 @@ class IsoftSalarySlip(Document):
 				  "period.").format(flt(self.advance_deferred, 2),
 				                    self.employee_name or self.employee),
 				title=_("Advance Partially Recovered"), indicator="orange")
+
+	def _settlement_block(self):
+		"""The final settlement this slip pays, as slip rows — or None."""
+		name = settlement_pay.for_slip(self)
+		if not name:
+			return None
+		typed = [label for field, label in (
+			("productivity_bonus", _("Bonus")), ("overtime_hours", _("Overtime")),
+			("adiantamento", _("Advance")), ("subsidio_ferias", _("Férias")),
+			("subsidio_natal", _("Natal"))) if flt(self.get(field))]
+		if typed:
+			frappe.throw(
+				_("The month of {0} is paid by final settlement {1}, which already includes the "
+				  "salary of the final days, the unpaid overtime and the advance recovery. Clear "
+				  "{2} on this employee.").format(frappe.bold(self.employee_name or self.employee),
+				                                  name, ", ".join(typed)),
+				title=_("Paid by Final Settlement"))
+		mode = settlement_pay.pay_mode(name, self.start_date, self.end_date)
+		if not self.is_new() and frappe.db.get_value(
+				settlement_pay.DOCTYPE, name, "salary_slip") == self.name:
+			return dict(settlement_pay.from_slip(self, name), mode=mode)
+		return dict(settlement_pay.block(name, exclude_slip=self.name), mode=mode)
 
 	def compute_bonus(self):
 		"""A Christmas bonus slip: the bonus, IRT on the bonus alone, no INSS
@@ -475,6 +516,7 @@ class IsoftSalarySlip(Document):
 		if flt(self.advance_recovery) and getattr(self, "_advance_plan", None):
 			advances.record_recovery(self, flt(self.advance_recovery), self._advance_plan)
 		retroactive.attach(self)
+		settlement_pay.attach(self)
 
 
 def get_holiday_dates(employee, start_date, end_date):

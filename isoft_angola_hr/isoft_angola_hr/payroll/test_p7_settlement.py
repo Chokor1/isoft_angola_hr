@@ -582,16 +582,27 @@ class TestSettlementDocument(SettlementFixture):
 		self.assertEqual(doc.workflow_status, "Rejected")
 		frappe.set_user("Administrator")
 
-	def test_an_approved_settlement_cannot_be_edited(self):
+	def test_an_approved_settlement_is_never_changed_under_its_approval(self):
+		# HR, December 2026: an approved settlement no payroll has paid yet may be
+		# corrected, but the correction loses the approval — it is back to Draft and must
+		# be approved again before the payroll pays it. Once a payroll pays it, never.
 		doc = self.make_settlement()
 		frappe.set_user(self.users["officer"])
 		api.submit_settlement_for_approval(doc.name)
 		frappe.set_user(self.users["manager"])
 		api.approve_settlement(doc.name)
 		frappe.set_user(self.users["officer"])
-		with self.assertRaises(frappe.ValidationError):
-			api.update_settlement(doc.name, json.dumps({"base": 999999}))
+		api.update_settlement(doc.name, json.dumps({"base": 999999}))
+		doc.reload()
+		self.assertEqual((doc.workflow_status, doc.approved_by), ("Draft", None))
+		self.assertEqual(flt(doc.base), 999999)
 		frappe.set_user("Administrator")
+		for state in ("In Payroll", "Paid"):
+			frappe.db.set_value("Isoft Final Settlement", doc.name, "workflow_status", state)
+			frappe.set_user(self.users["officer"])
+			with self.assertRaises(frappe.ValidationError):
+				api.update_settlement(doc.name, json.dumps({"base": 1}))
+			frappe.set_user("Administrator")
 
 	def test_out_of_order_transitions_are_refused(self):
 		doc = self.make_settlement()

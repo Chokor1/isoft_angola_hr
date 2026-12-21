@@ -3062,7 +3062,7 @@ class AngolaHR {
 	fsBadge(status) {
 		const cls = {
 			Draft: "draft", "Pending Approval": "pending", Approved: "approved",
-			Posted: "posted", Paid: "paid", Rejected: "rejected", Cancelled: "cancelled",
+			"In Payroll": "posted", Posted: "posted", Paid: "paid", Rejected: "rejected", Cancelled: "cancelled",
 			Finalised: "paid",
 		};
 		const s = status || "Draft";
@@ -3147,7 +3147,8 @@ class AngolaHR {
 			verify: __("Legal verification required"), info: __("Note"),
 		};
 		return flags.slice().sort((a, b) => (order[a.level] || 9) - (order[b.level] || 9))
-			.map((f) => this.callout(label[f.level] || __("Note"),
+			.map((f) => this.callout(f.code === "FS-PAYROLL" ? __("The payroll cannot pay it as approved")
+				: (label[f.level] || __("Note")),
 				frappe.utils.escape_html(f.message), { kind: kind[f.level] || "" })).join("");
 	}
 
@@ -3471,6 +3472,9 @@ class AngolaHR {
 					${s.payment_deadline_article ? `<span class="ahr-basis law">${esc(s.payment_deadline_article)}</span>` : ""}</div>
 				${s.override_by ? `<div><b>${__("Override by")}:</b> ${esc(s.override_by)} · ${esc(String(s.override_at || ""))}</div>` : ""}
 				${s.rejection_reason ? `<div class="fs-wide"><b>${__("Rejected")}:</b> ${esc(s.rejection_reason)}</div>` : ""}
+				${s.payroll ? `<div class="fs-wide"><b>${__("Payroll")}:</b> ${s.payroll.waiting
+					? esc(__("Paid with the next salary payroll. If its salary days cover that payroll's period it replaces that month's salary; if they come after it, it is paid on top of the salary."))
+					: `${esc(__("Paid by salary slip {0} of payroll {1}", [s.payroll.salary_slip || "—", s.payroll.payroll_entry || "—"]))}${s.payroll.paid_on ? ` · ${__("paid on")} ${this.d(s.payroll.paid_on)}` : ""}`}</div>` : ""}
 			</div>`;
 
 			const dlg = new frappe.ui.Dialog({
@@ -3521,8 +3525,12 @@ class AngolaHR {
 			$(dlg.body).find(".fs-pdf").on("click", () => dl("pdf"));
 			$(dlg.body).find(".fs-xlsx").on("click", () => dl("excel"));
 			$(dlg.body).find(".fs-edit").on("click", () => {
-				dlg.hide();
-				this.settlementForm(Object.assign({}, s), name);
+				const open = () => { dlg.hide(); this.settlementForm(Object.assign({}, s), name); };
+				if (s.status === "Approved") {
+					frappe.confirm(__("This settlement is approved. Editing it returns it to Draft, and it must be approved again before the payroll pays it. Continue?"), open);
+				} else {
+					open();
+				}
 			});
 			$(dlg.body).find(".fs-recalc").on("click", () => {
 				this.call("recalculate_settlement", { name }).then((r) => {
@@ -4849,11 +4857,28 @@ class AngolaHR {
 		const total = rows.filter(included).reduce((s, r) => s + flt(r.net_pay), 0);
 		const count = rows.filter(included).length;
 
+		// An approved final settlement pays the month instead of the salary
+		// (services/settlement_pay.py): nothing is typed for that employee.
+		const FS_LOCKED = ["vacation", "christmas", "overtime_amount", "productivity_bonus", "adiantamento"];
 		const cellHtml = (r, c) => {
 			const m = (v) => this.money(v);
+			if (r.settlement && FS_LOCKED.includes(c.key)) {
+				return `<span class="text-muted" title="${esc(__("Paid by the final settlement"))}">—</span>`;
+			}
 			switch (c.key) {
 				case "employee_name":
-					return `${esc(r.employee_name || "")}${r.already ? ` <span class="ahr-badge submitted" title="${esc(r.existing_slip || "")}">${__("Already processed")}</span>` : ""}<div class="pv-sub">${esc(r.designation || "")}</div>`;
+					return `${esc(r.employee_name || "")}${r.already ? ` <span class="ahr-badge submitted" title="${esc(r.existing_slip || "")}">${__("Already processed")}</span>` : ""}${r.settlement ? ` <span class="ahr-badge approved" title="${esc(r.settlement.mode === "add"
+						? __("The final settlement is paid on top of this month's salary: its salary days come after this period")
+						: __("The month is paid by the approved final settlement instead of the salary"))}">${__("Final Settlement")} ${esc(r.settlement.name)}</span>` : ""}<div class="pv-sub">${esc(r.designation || "")}</div>`;
+				case "settlement_net": {
+					// gross − INSS − IRT − other deductions = net, as the settlement was approved
+					const f = r.settlement;
+					if (!f) return m(0);
+					const tip = [`${__("Gross settlement")} ${m(f.gross)}`, `INSS −${m(f.inss)}`, `IRT −${m(f.irt)}`]
+						.concat(flt(f.other_deductions) ? [`${__("Other deductions")} −${m(f.other_deductions)}`] : [])
+						.join(" · ");
+					return `<div title="${esc(tip)}"><b>${m(f.net)}</b><div class="pv-sub">${esc(f.name)}</div></div>`;
+				}
 				case "department": return esc(r.department || "");
 				case "days": return `${flt(r.payment_days)}/${flt(r.total_working_days)}`;
 				case "vacation": return `<label class="pv-ferias-lbl"><input type="checkbox" class="pv-ferias" data-full="${flt(r.ferias_full)}" ${flt(r.vacation) > 0 ? "checked" : ""}> <span class="pv-ferias-amt">${flt(r.vacation) > 0 ? m(r.ferias_full) : "—"}</span></label>`;

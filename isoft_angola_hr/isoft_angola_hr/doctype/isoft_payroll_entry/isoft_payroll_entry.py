@@ -116,6 +116,19 @@ class IsoftPayrollEntry(Document):
 
 		employees = frappe.get_all("Employee", filters=filters,
 		                           fields=["name", "employee_name", "date_of_joining"])
+		if not bonus:
+			# an approved final settlement keeps its employee on the salary run, even when
+			# already marked Left (services/settlement_pay.py)
+			from isoft_angola_hr.isoft_angola_hr.services import settlement_pay
+			due = settlement_pay.employees_due(self.company, self.end_date) - {e.name for e in employees}
+			if due:
+				extra = dict(filters, name=("in", list(due)))
+				extra.pop("status", None)
+				employees += frappe.get_all("Employee", filters=extra,
+				                            fields=["name", "employee_name", "date_of_joining"])
+			# ...and one whose final days a settlement already paid is not paid again
+			settled = settlement_pay.settled_employees(self.company, self.start_date, self.end_date)
+			employees = [e for e in employees if e.name not in settled]
 		self.set("employees", [])
 		count = 0
 		skipped = []

@@ -92,6 +92,18 @@
   "retro_irt",
   "retro_net",
   "retro_employer_inss",
+  "final_settlement_section",
+  "final_settlement",
+  "fs_termination_date",
+  "fs_gross",
+  "fs_inss",
+  "fs_irt",
+  "column_break_fs",
+  "fs_other_deductions",
+  "fs_net",
+  "fs_employer_inss",
+  "fs_taxable",
+  "fs_ss_base",
   "journal_entry",
   "payment_entry",
   "amended_from"
@@ -619,6 +631,100 @@
    "read_only": 1
   },
   {
+   "fieldname": "final_settlement_section",
+   "fieldtype": "Section Break",
+   "label": "Final Settlement",
+   "depends_on": "final_settlement",
+   "collapsible": 0
+  },
+  {
+   "fieldname": "final_settlement",
+   "fieldtype": "Link",
+   "label": "Final Settlement",
+   "options": "Isoft Final Settlement",
+   "read_only": 1,
+   "no_copy": 1,
+   "search_index": 1,
+   "description": "Approved final settlement paid by this slip. It replaces the month's salary: the salary lines above are zero."
+  },
+  {
+   "fieldname": "fs_termination_date",
+   "fieldtype": "Date",
+   "label": "Termination Date",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fs_gross",
+   "fieldtype": "Currency",
+   "label": "Gross Settlement",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fs_inss",
+   "fieldtype": "Currency",
+   "label": "Settlement INSS",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fs_irt",
+   "fieldtype": "Currency",
+   "label": "Settlement IRT",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_fs",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fs_other_deductions",
+   "fieldtype": "Currency",
+   "label": "Settlement Other Deductions",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fs_net",
+   "fieldtype": "Currency",
+   "label": "Net Final Settlement",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fs_employer_inss",
+   "fieldtype": "Currency",
+   "label": "Settlement Employer INSS",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "fs_taxable",
+   "fieldtype": "Currency",
+   "label": "Settlement IRT Base",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "fs_ss_base",
+   "fieldtype": "Currency",
+   "label": "Settlement INSS Base",
+   "options": "currency",
+   "read_only": 1,
+   "no_copy": 1,
+   "hidden": 1
+  },
+  {
    "fieldname": "journal_entry",
    "fieldtype": "Link",
    "label": "Journal Entry (Accrual)",
@@ -659,7 +765,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-17 09:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Angola HR",
  "name": "Isoft Salary Slip",
