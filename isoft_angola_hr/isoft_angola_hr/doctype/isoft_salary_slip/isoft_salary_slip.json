@@ -212,7 +212,7 @@
    "label": "Prémio de Produtividade"
   },
   {
-   "description": "Overtime hours worked in the month. The amount is calculated from them: Lei 12/23 art. 237.º n.º 7 (SH = salário-base × 12 / (52 × 44)) and art. 188.º (first 30 h at 100%, the rest at 75%).",
+   "description": "Overtime hours worked in the month. The amount is calculated from them: Lei 12/23 art. 237.º n.º 7 (SH = salário-base × 12 / (52 × 44)) and art. 188.º (first 30 h at 200% = SH + 100%, the rest at 175% = SH + 75%).",
    "fieldname": "overtime_hours",
    "fieldtype": "Float",
    "label": "Horas Extras (horas)"
@@ -765,7 +765,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-18 12:00:00.000000",
+ "modified": "2026-12-22 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Angola HR",
  "name": "Isoft Salary Slip",

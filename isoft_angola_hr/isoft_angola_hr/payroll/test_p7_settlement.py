@@ -778,7 +778,7 @@ class TestSettlementOvertime(SettlementFixture):
 		ot = self._window(self.employee.name, term)
 
 		self.assertEqual(ot["hourly_wage"], 1048.95, "200 000 × 12 / (52 × 44)")
-		self.assertEqual(ot["amount"], 4195.80, "4 h at 100%")
+		self.assertEqual(ot["amount"], 8391.60, "4 h at 200% (SH + 100%)")
 
 	def test_disabled_overtime_pays_nothing_but_warns_loudly(self):
 		self._set_overtime(False)

@@ -4894,7 +4894,7 @@ class AngolaHR {
 					].concat(flt(o.tier2_hours)
 						? [`+ ${flt(o.tier2_hours)} h × ${flt(o.tier2_rate)}% = ${m(o.tier2_amount)}`] : []) : [];
 					const tip = flt(o.hours)
-						? __("Hourly wage = basic salary × 12 ÷ (52 × 44). The first 30 hours of the month at 100%, the rest at 75%.") : "";
+						? __("Hourly wage = basic salary × 12 ÷ (52 × 44). The first 30 hours of the month at 200% (hourly wage + 100%), the rest at 175% (hourly wage + 75%).") : "";
 					return `<input type="number" min="0" step="any" class="form-control input-xs pv-f" data-k="overtime_hours" value="${flt(r.overtime_hours)}" title="${__("Overtime hours in the month")}">
 						<div class="pv-ot-amt" title="${esc(tip)}"><b>${m(r.overtime_amount)}</b>${lines.map((l) => `<div class="pv-sub">${esc(l)}</div>`).join("")}</div>`;
 				}
@@ -6031,7 +6031,7 @@ class AngolaHR {
 							${num("natal_rate", "Subsídio de Natal (% of Base, December)")}
 							${sel("natal_payment_month", "Natal Payment Month", ["January","February","March","April","May","June","July","August","September","October","November","December"])}
 					</div>
-					<div class="text-muted small" style="margin-top:6px;">${__("Horas Extras are fixed by law, not configured: hourly wage = basic salary × 12 ÷ (52 × 44) (art. 237.º n.º 7); in a month the first 30 hours are paid at 100% and the rest at 75% (art. 188.º).")}</div>`
+					<div class="text-muted small" style="margin-top:6px;">${__("Horas Extras are fixed by law, not configured: hourly wage = basic salary × 12 ÷ (52 × 44) (art. 237.º n.º 7); in a month the first 30 hours are paid at 200% (hourly wage + 100%) and the rest at 175% (hourly wage + 75%) (art. 188.º).")}</div>`
 				) +
 					this.panel(
 					{ title: __("Working Days"), icon: "fa-calendar",

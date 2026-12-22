@@ -2,28 +2,33 @@
 # For license information, please see license.txt
 """Overtime pay — the one calculation, for every path that pays overtime.
 
-Source: "Overtime Calculation" (HR, October 2026), on Lei n.º 12/23:
+Source: "Overtime Calculation" (HR, October 2026), on Lei n.º 12/23, as corrected by HR on
+22-12-2026 (the document printed "× 100%" and "× 75%"; the signs should have been "+"):
 
   Artigo 237.º n.º 7, hourly wage FOR OVERTIME ONLY:
       SH = (SB × M) / (S × H) = (salário-base × 12) / (52 × 44)
 
-  Artigo 188.º, the month's overtime hours NH:
-      NH ≤ 30   HE = NH × SH × 100%
-      NH > 30   HE = 30 × SH × 100% + (NH − 30) × SH × 75%
+  Artigo 188.º, the month's overtime hours NH, each hour paid at SH PLUS a premium:
+      NH ≤ 30   HE = NH × (SH + 100%)                       = NH × SH × 200%
+      NH > 30   HE = 30 × (SH + 100%) + (NH − 30) × (SH + 75%)
+                   = 30 × SH × 200% + (NH − 30) × SH × 175%
 
-Basic salary 400 000,00 Kz: SH 2 097,90; 15 h → 31 468,50; 30 h → 62 937,00;
-38 h → 62 937,00 + 12 587,40 = 75 524,40.
+Basic salary 400 000,00 Kz: SH 2 097,90; 15 h → 62 937,00; 30 h → 125 874,00;
+38 h → 125 874,00 + 29 370,60 = 155 244,60.
+
+Until 22-12-2026 the tiers were paid at 100% and 75% of SH (the document as first written):
+an overtime hour then paid no more than a normal hour, and hours above 30 paid less.
 
 What it replaces. The old figure was Σ_day (base ÷ period working days ÷ that day's shift
-hours) × Overtime Multiplier (2.0): a shift-hours divisor and a flat 200%, neither of which
-the document uses. This formula reads no shift, working day, holiday or Settings value. 44,
+hours) × Overtime Multiplier (2.0): a shift-hours divisor (which the document does not use)
+and the same 200% on every hour, with no 30-hour tier. This formula reads no shift, working day, holiday or Settings value. 44,
 52 and 12 are fixed by the document. Settlement's Normal Weekly Hours setting and the
 payslip's hourly display are other questions, so the Art. 237(7) helper in
 angola_labour_law is not reused here with a configurable H.
 
 Rounding, decided against the document's own figures. SH is rounded to the cent (half up)
-BEFORE it is multiplied: 15 × 2 097,90 = 31 468,50 is what the document prints, and full
-precision would give 31 468,53. Each tier amount is then rounded to the cent and the total
+BEFORE it is multiplied: 15 × 2 097,90 × 200% = 62 937,00 matches the document's method,
+where full precision would give 62 937,06. Each tier amount is then rounded to the cent and the total
 is their sum, so the printed parts always add up to the total. Arithmetic is Decimal
 throughout. Half-up at two places is also what frappe.utils.flt(x, 2) does, so the result
 agrees with every other amount on the slip.
@@ -46,10 +51,11 @@ from isoft_angola_hr.isoft_angola_hr.services import angola_labour_law as law
 MONTHS = Decimal(law.MONTHS_PER_YEAR)               # M  = 12
 WEEKS = Decimal(law.WORKING_WEEKS_PER_YEAR)         # S  = 52
 WEEKLY_HOURS = Decimal(44)                          # H  = 44
-#: Artigo 188.º: the first 30 hours of the month at 100%, the rest at 75%.
+#: Artigo 188.º: the first 30 hours of the month at SH + 100% (200%), the rest at SH + 75%
+#: (175%). The rates are the whole multiplier of SH, premium included.
 FIRST_TIER_HOURS = Decimal(30)
-FIRST_TIER_RATE = Decimal("1.00")
-SECOND_TIER_RATE = Decimal("0.75")
+FIRST_TIER_RATE = Decimal("2.00")
+SECOND_TIER_RATE = Decimal("1.75")
 
 CENT = Decimal("0.01")
 
@@ -94,7 +100,7 @@ def calculate_overtime(basic_salary, overtime_hours, who=None):
 
 	Returns floats (the application's currency type), every amount already at two
 	decimals: ``hours``, ``basic_salary``, ``hourly_wage``, ``tier1_hours``,
-	``tier1_rate`` (100), ``tier1_amount``, ``tier2_hours``, ``tier2_rate`` (75),
+	``tier1_rate`` (200), ``tier1_amount``, ``tier2_hours``, ``tier2_rate`` (175),
 	``tier2_amount``, ``total``.
 	"""
 	hours = parse_hours(overtime_hours, who)

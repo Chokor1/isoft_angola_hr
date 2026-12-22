@@ -326,9 +326,9 @@ def _overtime_lines(inp, flags):
 	months = ot.get("months") or []
 	parts = []
 	for m in months:
-		part = _("{0} h × {1} at 100%").format(_money(m["tier1_hours"]), _money(m["hourly_wage"]))
+		part = _("{0} h × {1} at 200%").format(_money(m["tier1_hours"]), _money(m["hourly_wage"]))
 		if m["tier2_hours"]:
-			part += " + " + _("{0} h × {1} at 75%").format(_money(m["tier2_hours"]), _money(m["hourly_wage"]))
+			part += " + " + _("{0} h × {1} at 175%").format(_money(m["tier2_hours"]), _money(m["hourly_wage"]))
 		parts.append(part)
 	# the guard re-adds the rounded tier amounts the line is made of
 	check = " + ".join("{0:.2f}".format(flt(m[k])) for m in months
@@ -340,7 +340,7 @@ def _overtime_lines(inp, flags):
 		note=_("{0} hours on {1} day(s) recorded on submitted Attendance between {2} and "
 		       "{3}, unpaid because no submitted salary slip covers that period. Hourly wage "
 		       "SH = salário-base × 12 / (52 × 44) = {4}; in each payroll month the first 30 "
-		       "hours are paid at 100% and the rest at 75%. Hours come from approved "
+		       "hours are paid at 200% (hourly wage + 100%) and the rest at 175% (hourly wage + 75%). Hours come from approved "
 		       "Attendance records only — never from days worked against a divisor.").format(
 			       _money(hours), ot.get("days"), ot.get("window_start"),
 			       ot.get("window_end"), _money(ot.get("hourly_wage"))),

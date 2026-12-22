@@ -1,13 +1,14 @@
 # Copyright (c) 2026, ISOFT LDA
 # For license information, please see license.txt
-"""Overtime: Lei 12/23 art. 237.º n.º 7 (hourly wage) and art. 188.º (100% / 75%).
+"""Overtime: Lei 12/23 art. 237.º n.º 7 (hourly wage) and art. 188.º (SH + 100% / SH + 75%).
 
     SH = basic salary × 12 / (52 × 44)
-    NH ≤ 30   HE = NH × SH × 100%
-    NH > 30   HE = 30 × SH × 100% + (NH − 30) × SH × 75%
+    NH ≤ 30   HE = NH × SH × 200%
+    NH > 30   HE = 30 × SH × 200% + (NH − 30) × SH × 175%
 
-Acceptance figures, basic salary 400 000,00 Kz: 15 h → 31 468,50; 30 h → 62 937,00;
-38 h → 62 937,00 + 12 587,40 = 75 524,40. The rule is services/overtime.py.
+Acceptance figures, basic salary 400 000,00 Kz: 15 h → 62 937,00; 30 h → 125 874,00;
+38 h → 125 874,00 + 29 370,60 = 155 244,60. The rule is services/overtime.py. HR corrected the
+rates on 22-12-2026: the document's "× 100%" and "× 75%" were meant as "+ 100%" and "+ 75%".
 
 SAFETY. The formula and engine classes write nothing. TestOvertimeThroughPayroll extends
 PayrollFixture: a `_TEST AHR` employee in its own payroll run, every test inside a
@@ -46,86 +47,93 @@ class TestOvertimeFormula(unittest.TestCase):
 		self.assertEqual(calc(1)["hourly_wage"], 2097.90)
 		self.assertEqual(overtime.WEEKS * overtime.WEEKLY_HOURS, 2288)
 
-	def test_a_15_hours_is_31468_50(self):
+	def test_a_15_hours_is_62937_00(self):
 		r = calc(15)
-		self.assertEqual((r["tier1_hours"], r["tier1_amount"]), (15, 31468.50))
+		self.assertEqual((r["tier1_hours"], r["tier1_amount"]), (15, 62937.00))
 		self.assertEqual((r["tier2_hours"], r["tier2_amount"]), (0, 0))
-		self.assertEqual(r["total"], 31468.50)
+		self.assertEqual(r["total"], 62937.00)
 
-	def test_b_h_30_hours_is_62937_00_all_at_100(self):
+	def test_b_h_30_hours_is_125874_00_all_at_200(self):
 		r = calc(30)
-		self.assertEqual((r["tier1_hours"], r["tier2_hours"], r["total"]), (30, 0, 62937.00))
+		self.assertEqual((r["tier1_hours"], r["tier2_hours"], r["total"]), (30, 0, 125874.00))
 
-	def test_c_i_31_hours_is_30_at_100_and_1_at_75(self):
+	def test_c_i_31_hours_is_30_at_200_and_1_at_175(self):
 		r = calc(31)
-		self.assertEqual((r["tier1_hours"], r["tier1_rate"], r["tier1_amount"]), (30, 100, 62937.00))
-		self.assertEqual((r["tier2_hours"], r["tier2_rate"], r["tier2_amount"]), (1, 75, 1573.43))
-		self.assertEqual(r["total"], 64510.43)
+		self.assertEqual((r["tier1_hours"], r["tier1_rate"], r["tier1_amount"]), (30, 200, 125874.00))
+		self.assertEqual((r["tier2_hours"], r["tier2_rate"], r["tier2_amount"]), (1, 175, 3671.33))
+		self.assertEqual(r["total"], 129545.33)
 
-	def test_d_38_hours_is_62937_00_plus_12587_40(self):
+	def test_d_38_hours_is_125874_00_plus_29370_60(self):
 		r = calc(38)
-		self.assertEqual(r["tier1_amount"], 62937.00)
-		self.assertEqual(r["tier2_amount"], 12587.40)
-		self.assertEqual(r["total"], 75524.40)
+		self.assertEqual(r["tier1_amount"], 125874.00)
+		self.assertEqual(r["tier2_amount"], 29370.60)
+		self.assertEqual(r["total"], 155244.60)
 		sh = r["hourly_wage"]
-		self.assertNotEqual(r["total"], flt(38 * sh * 0.75, 2), "not all 38 hours at 75%")
-		self.assertNotEqual(r["total"], flt(38 * sh, 2), "not all 38 hours at 100%")
+		self.assertNotEqual(r["total"], flt(38 * sh * 1.75, 2), "not all 38 hours at 175%")
+		self.assertNotEqual(r["total"], flt(38 * sh * 2, 2), "not all 38 hours at 200%")
+
+	def test_an_overtime_hour_pays_more_than_a_normal_hour(self):
+		"""HR's correction (22-12-2026): the premium is ON TOP of the hourly wage, so even an
+		hour above 30 pays more than SH. The first version paid 100% / 75% of SH."""
+		sh = calc(1)["hourly_wage"]
+		self.assertEqual(calc(1)["total"], flt(sh * 2, 2))
+		self.assertGreater(calc(31)["tier2_amount"], sh)
 
 	def test_e_0_hours_is_0(self):
 		self.assertEqual(calc(0)["total"], 0)
 		self.assertEqual(calc(None)["total"], 0)
 		self.assertEqual(calc("")["total"], 0)
 
-	def test_f_1_hour_is_one_hourly_wage(self):
-		self.assertEqual(calc(1)["total"], 2097.90)
+	def test_f_1_hour_is_twice_the_hourly_wage(self):
+		self.assertEqual(calc(1)["total"], 4195.80)
 
-	def test_g_29_hours_all_at_100(self):
+	def test_g_29_hours_all_at_200(self):
 		r = calc(29)
-		self.assertEqual((r["tier1_hours"], r["tier2_hours"], r["total"]), (29, 0, 60839.10))
+		self.assertEqual((r["tier1_hours"], r["tier2_hours"], r["total"]), (29, 0, 121678.20))
 
-	def test_j_50_hours_is_30_at_100_and_20_at_75(self):
+	def test_j_50_hours_is_30_at_200_and_20_at_175(self):
 		r = calc(50)
 		self.assertEqual((r["tier1_amount"], r["tier2_hours"], r["tier2_amount"]),
-		                 (62937.00, 20, 31468.50))
-		self.assertEqual(r["total"], 94405.50)
+		                 (125874.00, 20, 73426.50))
+		self.assertEqual(r["total"], 199300.50)
 
 	def test_every_mandatory_boundary(self):
-		"""0 1 29 30 31 32 38 40 50: hours at 100% / hours at 75% / total."""
+		"""0 1 29 30 31 32 38 40 50: hours at 200% / hours at 175% / total."""
 		expected = {
-			0: (0, 0, 0.00), 1: (1, 0, 2097.90), 29: (29, 0, 60839.10), 30: (30, 0, 62937.00),
-			31: (30, 1, 64510.43), 32: (30, 2, 66083.85), 38: (30, 8, 75524.40),
-			40: (30, 10, 78671.25), 50: (30, 20, 94405.50),
+			0: (0, 0, 0.00), 1: (1, 0, 4195.80), 29: (29, 0, 121678.20), 30: (30, 0, 125874.00),
+			31: (30, 1, 129545.33), 32: (30, 2, 133216.65), 38: (30, 8, 155244.60),
+			40: (30, 10, 162587.25), 50: (30, 20, 199300.50),
 		}
 		for hours, (t1, t2, total) in expected.items():
 			r = calc(hours)
 			self.assertEqual((r["tier1_hours"], r["tier2_hours"], r["total"]), (t1, t2, total), hours)
-			self.assertEqual(r["tier1_rate"], 100)
-			self.assertEqual(r["tier2_rate"], 75)
+			self.assertEqual(r["tier1_rate"], 200)
+			self.assertEqual(r["tier2_rate"], 175)
 
 	def test_30_hours_does_not_exceed_the_threshold(self):
 		r = calc(30)
 		self.assertEqual((r["tier2_hours"], r["tier2_amount"]), (0, 0))
-		self.assertEqual(r["total"], flt(30 * r["hourly_wage"], 2))
+		self.assertEqual(r["total"], flt(30 * r["hourly_wage"] * 2, 2))
 
 	def test_the_calculation_is_decimal_not_float(self):
 		"""Amounts a float product would get wrong come out exact."""
 		from decimal import Decimal
 		self.assertIsInstance(overtime.hourly_wage(BASE), Decimal)
 		self.assertEqual(overtime.hourly_wage(BASE), Decimal("2097.90"))
-		self.assertEqual(calc("33.3")["tier2_amount"], 5192.30)   # 3.3 × 2097.90 × 0.75 = 5192.3025
+		self.assertEqual(calc("33.3")["tier2_amount"], 12115.37)   # 3.3 × 2097.90 × 1.75 = 12115.3725
 
 	def test_the_threshold_is_exactly_30(self):
 		self.assertEqual(calc(30.5)["tier2_hours"], 0.5)
 		self.assertEqual(calc(30)["tier2_hours"], 0)
 
 	def test_the_hourly_wage_is_rounded_before_it_is_multiplied(self):
-		"""The document's figures: full precision would give 31 468,53 for 15 hours."""
-		self.assertEqual(calc(15)["total"], 31468.50)
+		"""Full precision would give 62 937,06 for 15 hours."""
+		self.assertEqual(calc(15)["total"], 62937.00)
 
 	def test_fractional_hours_are_priced_without_float_noise(self):
-		self.assertEqual(calc("0.3")["total"], 629.37)
-		self.assertEqual(calc(0.1 + 0.2)["total"], 629.37)
-		self.assertEqual(calc("2.5")["total"], 5244.75)
+		self.assertEqual(calc("0.3")["total"], 1258.74)
+		self.assertEqual(calc(0.1 + 0.2)["total"], 1258.74)
+		self.assertEqual(calc("2.5")["total"], 10489.50)
 
 	def test_the_parts_add_up_to_the_total(self):
 		for h in (0, 1, 15, 29.75, 30, 31, 38, 50, 123.25):
@@ -180,7 +188,7 @@ class TestOvertimeInTheEngine(unittest.TestCase):
 
 	def test_overtime_enters_gross_inss_taxable_and_irt_by_the_existing_rules(self):
 		without, with_ = self.compute(0), self.compute(38)
-		he = 75524.40
+		he = 155244.60
 		self.assertEqual(self.line(with_, "HEX"), he)
 		self.assertEqual(flt(with_["gross_pay"] - without["gross_pay"], 2), he)
 		self.assertEqual(flt(with_["ss_base"] - without["ss_base"], 2), he)
@@ -197,17 +205,17 @@ class TestOvertimeInTheEngine(unittest.TestCase):
 
 	def test_the_result_carries_the_split(self):
 		ot = self.compute(38)["overtime"]
-		self.assertEqual((ot["tier1_hours"], ot["tier2_hours"], ot["total"]), (30, 8, 75524.40))
+		self.assertEqual((ot["tier1_hours"], ot["tier2_hours"], ot["total"]), (30, 8, 155244.60))
 
 	def test_absence_prorates_the_salary_but_not_the_overtime_hourly_wage(self):
 		full, absent = self.compute(15), self.compute(15, payment_days=17)
 		self.assertLess(self.line(absent, "SB"), self.line(full, "SB"))
 		self.assertEqual(self.line(absent, "HEX"), self.line(full, "HEX"), "SH is on the full basic")
-		self.assertEqual(self.line(absent, "HEX"), 31468.50)
+		self.assertEqual(self.line(absent, "HEX"), 62937.00)
 
 	def test_allowances_bonus_and_advance_do_not_change_the_overtime(self):
 		res = self.compute(38, productivity_bonus=50000, adiantamento=20000)
-		self.assertEqual(self.line(res, "HEX"), 75524.40)
+		self.assertEqual(self.line(res, "HEX"), 155244.60)
 		self.assertEqual(self.line(res, "PPD"), 50000)
 
 	def test_an_amount_cannot_be_handed_in_instead_of_hours(self):
@@ -274,9 +282,9 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		row = self.preview({self.ot_employee.name: {"overtime_hours": 38}})
 		slip = self.make_ot_slip(overtime_hours=38)
 		self.track_slips()
-		self.assertEqual(row["overtime_amount"], 75524.40)
+		self.assertEqual(row["overtime_amount"], 155244.60)
 		self.assertEqual(slip.overtime_amount, row["overtime_amount"])
-		self.assertEqual(self.slip_line(slip, "HEX"), 75524.40)
+		self.assertEqual(self.slip_line(slip, "HEX"), 155244.60)
 		self.assertEqual((row["overtime"]["tier1_hours"], row["overtime"]["tier2_hours"]), (30, 8))
 		for key in ("gross_pay", "taxable_income", "net_pay"):
 			self.assertEqual(flt(row[key], 2), flt(slip.get(key), 2), key)
@@ -287,8 +295,8 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		row = self.preview({self.ot_employee.name: {"overtime_hours": 15}})
 		slip = self.make_ot_slip(overtime_hours=15)
 		self.track_slips()
-		self.assertEqual(row["overtime_amount"], 31468.50)
-		self.assertEqual(slip.overtime_amount, 31468.50)
+		self.assertEqual(row["overtime_amount"], 62937.00)
+		self.assertEqual(slip.overtime_amount, 62937.00)
 
 	def test_preview_defaults_to_the_approved_attendance_hours(self):
 		for day, hours in ((self.start, 8), (add_days(self.start, 1), 7)):
@@ -299,7 +307,7 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 			att.submit()
 		row = self.preview(validate_attendance=1)
 		self.assertEqual(row["overtime_hours"], 15)
-		self.assertEqual(row["overtime_amount"], 31468.50)
+		self.assertEqual(row["overtime_amount"], 62937.00)
 
 	def test_the_run_carries_hours_to_the_slip_and_the_amount_back(self):
 		entry = frappe.get_doc("Isoft Payroll Entry", self.payroll_run())
@@ -311,12 +319,12 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		entry.reload()
 		row = [r for r in entry.employees if r.employee == self.ot_employee.name][-1]
 		slip = frappe.get_doc("Isoft Salary Slip", row.salary_slip)
-		self.assertEqual((slip.overtime_hours, slip.overtime_amount), (38, 75524.40))
-		self.assertEqual(row.overtime_amount, 75524.40)
+		self.assertEqual((slip.overtime_hours, slip.overtime_amount), (38, 155244.60))
+		self.assertEqual(row.overtime_amount, 155244.60)
 
 	# ---------------------------------------------------------------- accounting
 	def test_the_journal_entry_debits_the_same_overtime_amount(self):
-		"""The accrual books the HEX line to the overtime expense account at 75 524,40."""
+		"""The accrual books the HEX line to the overtime expense account at 155 244,60."""
 		self.block_commits()
 		slip = self.make_ot_slip(submit=True, overtime_hours=38)
 		self.track_slips()
@@ -324,7 +332,7 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		hex_account = self.acc_for("HEX")
 		debit = frappe.db.sql("""select sum(debit_in_account_currency) from `tabJournal Entry Account`
 			where parent = %s and account = %s""", (je, hex_account))[0][0]
-		self.assertEqual(flt(debit, 2), 75524.40)
+		self.assertEqual(flt(debit, 2), 155244.60)
 		self.assertEqual(frappe.db.get_value("Journal Entry", je, "docstatus"), 1)
 
 	def acc_for(self, abbr):
@@ -336,9 +344,9 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		self.track_slips()
 		ctx = recibo.get_context(slip)
 		self.assertEqual(ctx["overtime"]["hours"], 38)
-		self.assertEqual(ctx["overtime"]["amount"], 75524.40)
+		self.assertEqual(ctx["overtime"]["amount"], 155244.60)
 		self.assertEqual(ctx["days"]["overtime_hours"], 38)
-		self.assertIn(75524.40, [flt(e["amount"]) for e in ctx["earnings"]])
+		self.assertIn(155244.60, [flt(e["amount"]) for e in ctx["earnings"]])
 
 	# ---------------------------------------------------------------- refusals
 	def test_the_slip_refuses_invalid_hours(self):
@@ -377,7 +385,7 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		slip.reload()
 		slip.overtime_hours = 2
 		slip.save(ignore_permissions=True)
-		self.assertEqual(slip.overtime_amount, 4195.80, "hours entered: priced by the rule")
+		self.assertEqual(slip.overtime_amount, 8391.60, "hours entered: priced by the rule")
 
 	def test_hours_are_refused_while_the_component_is_disabled(self):
 		frappe.db.set_value("Isoft HR Settings", "Isoft HR Settings", "enable_overtime", 0)
@@ -393,7 +401,7 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 	# ---------------------------------------------------------------- settlement
 	def test_a_final_settlement_prices_overtime_with_the_same_rule(self):
 		"""Through the Final Settlement document: 38 approved hours in one payroll month,
-		basic 400 000 → 30 h at 100% + 8 h at 75% = 75 524,40, by services/overtime.py."""
+		basic 400 000 → 30 h at 200% + 8 h at 175% = 155 244,60, by services/overtime.py."""
 		from isoft_angola_hr.isoft_angola_hr.api import _cycle_period
 
 		start, _end = _cycle_period(getdate(frappe.utils.nowdate()))
@@ -417,22 +425,22 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		self._created.append(("Isoft Final Settlement", doc.name))
 		res = settlement.compute(doc.inputs())
 		line = [ln for ln in res["lines"] if ln["key"] == "overtime"][0]
-		self.assertEqual(line["amount"], 75524.40)
+		self.assertEqual(line["amount"], 155244.60)
 		self.assertEqual(doc.inputs()["overtime"]["months"][0]["tier2_hours"], 8)
-		self.assertIn("100%", line["formula"])
-		self.assertIn("75%", line["formula"])
+		self.assertIn("200%", line["formula"])
+		self.assertIn("175%", line["formula"])
 
 		# The New Settlement form's live figures (settlement_defaults -> settlement_preview)
 		# carry the same overtime line as the saved document.
 		form = api.settlement_defaults(self.ot_employee.name, str(days[-1]))
 		shown = [ln for ln in form["computed"]["lines"] if ln["key"] == "overtime"]
-		self.assertEqual([ln["amount"] for ln in shown], [75524.40])
+		self.assertEqual([ln["amount"] for ln in shown], [155244.60])
 		self.assertEqual(shown[0]["formula"], line["formula"])
 
 
 	def test_settlement_prices_unpaid_overtime_per_payroll_month(self):
-		"""36 h in one payroll month and 10 h in the next: 30 h at 100% + 6 h at 75%, then
-		10 h at 100%. Priced as one 46-hour month it would be 88 111,80 instead."""
+		"""36 h in one payroll month and 10 h in the next: 30 h at 200% + 6 h at 175%, then
+		10 h at 200%. Priced as one 46-hour month it would be 184 615,20 instead."""
 		from isoft_angola_hr.isoft_angola_hr.api import _cycle_period
 
 		this_start, _end = _cycle_period(getdate(frappe.utils.nowdate()))
@@ -447,7 +455,7 @@ class TestOvertimeThroughPayroll(PayrollFixture):
 		ot = settlement.collect_unpaid_overtime(self.ot_employee.name, self.company, BASE,
 		                                        add_days(prev_day, -10), this_start)
 		self.assertEqual([m["hours"] for m in ot["months"]], [36, 10])
-		self.assertEqual(ot["amount"], flt(62937.00 + 9440.55 + 20979.00, 2))
+		self.assertEqual(ot["amount"], flt(125874.00 + 22027.95 + 41958.00, 2))
 		lines = settlement._overtime_lines({"overtime": ot}, [])
 		self.assertEqual(lines[0]["amount"], ot["amount"])
 		settlement._check_reconciles(lines)
