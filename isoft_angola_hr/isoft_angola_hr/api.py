@@ -887,6 +887,25 @@ def create_leave_allocation(data):
 
 
 @frappe.whitelist(methods=["POST"])
+def submit_leave_allocation(name):
+	"""Submit a draft Leave Allocation from the console.
+
+	A draft gives no balance: ERPNext only counts submitted allocations, so a leave request
+	against it fails with "Application period cannot be outside leave allocation period".
+	Drafts appear when an allocation is cancelled and amended in the Desk form and only
+	saved (HR, December 2026: HR-LAL-2026-00024-1), and the console had no way to submit one.
+	"""
+	_guard()
+	doc = frappe.get_doc("Leave Allocation", name)
+	if doc.docstatus != 0:
+		frappe.throw(_("Leave Allocation {0} is not a draft.").format(name))
+	doc.flags.ignore_permissions = True
+	doc.submit()
+	frappe.db.commit()
+	return doc.name
+
+
+@frappe.whitelist(methods=["POST"])
 def delete_leave_allocation(name):
 	_guard()
 	doc = frappe.get_doc("Leave Allocation", name)
@@ -1319,8 +1338,13 @@ def payroll_preview(company, start_date, end_date, department=None, branch=None,
 		              else 0.0)
 		inp = inputs.get(e.name)
 		if fs_block:
-			# overtime, Férias, Natal, bonus and advance belong to the settlement
+			# overtime, Férias, Natal and bonus belong to the settlement. So does the advance
+			# when the settlement replaces the month; paid on top of a normal month's salary
+			# (ADD) an advance typed here is deducted from that salary (HR, December 2026).
+			typed_advance = flt((inp or {}).get("adiantamento"))
 			inp = {"overtime_hours": 0}
+			if fs_block["mode"] == settlement_pay.ADD:
+				inp["adiantamento"] = typed_advance
 		stale_amount = 0.0
 		if inp is None:
 			ferias_amt, natal_amt = 0.0, natal_default

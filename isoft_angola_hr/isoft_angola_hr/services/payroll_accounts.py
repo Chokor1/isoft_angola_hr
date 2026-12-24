@@ -386,7 +386,24 @@ def mapping_drift(entry, accrual_vouchers, payment_vouchers=None, settings=None)
 
 	s = _settings(settings)
 	mapping = _mapping(s)
-	used = voucher_accounts(list(accrual_vouchers or []) + list(payment_vouchers or []))
+	used = voucher_accounts(list(accrual_vouchers or []))
+	# The account a salary payment is made FROM is chosen on each payment (Make Payment:
+	# another bank, cash, an intercompany account), so it is a decision of that payment,
+	# not a mapping, and never drift. December 2026: the Christmas bonus was paid from
+	# 37991 (Goldenlink), 3791004 (UNICOM) and four banks plus cash (ITEC), and every
+	# December salary run was then blocked at Submit for Approval (APR-008). Only the
+	# payable side of a payment voucher (the debit that clears the employee's net pay)
+	# is compared; the accrual vouchers are compared in full, as before.
+	paid_from = []
+	for account, movement in voucher_accounts(list(payment_vouchers or [])).items():
+		if movement["credit"] and not movement["debit"] and account not in used:
+			paid_from.append(account)
+			continue
+		if account in used:
+			used[account] = {k: flt(used[account][k]) + flt(movement[k]) for k in ("debit", "credit")}
+			used[account]["lines"] = cint(used[account].get("lines")) + cint(movement["lines"])
+		else:
+			used[account] = movement
 
 	posted_rows = [r for r in wf.slip_rows(entry) if cint(r["docstatus"]) == 1 and r.get("journal_entry")]
 	posted = [r["name"] for r in posted_rows]
@@ -426,8 +443,6 @@ def mapping_drift(entry, accrual_vouchers, payment_vouchers=None, settings=None)
 			unresolved.append("ADT")
 	for row in posted_rows:
 		expected[payable_account(row.get("employee"), s)] = "payroll_payable_account"
-	if payment_vouchers:
-		expected[s.get("salary_payment_account")] = "salary_payment_account"
 	expected.pop(None, None)
 
 	posted_elsewhere = [{"account": a, **m} for a, m in sorted(used.items()) if a not in expected]
@@ -441,6 +456,7 @@ def mapping_drift(entry, accrual_vouchers, payment_vouchers=None, settings=None)
 		"posted_to_unmapped_accounts": posted_elsewhere,
 		"mapped_accounts_without_postings": mapped_unused,
 		"components_now_unmapped": unmapped,
+		"paid_from": sorted(paid_from),
 	}
 
 

@@ -15,8 +15,11 @@ approved status", and the settlement is due within days of the termination (art.
   are zero (HR/Finance, Dec 2026). When its salary days come AFTER the period (an
   employee leaving on 2 January, paid with the December payroll) the slip pays the
   month's salary as usual AND the settlement (:func:`pay_mode`);
-* either way the overtime, the advance and the allowances belong to the settlement, and
-  a later payroll does not pay the days the settlement paid (:func:`settled_employees`);
+* either way the overtime and the allowances belong to the settlement, and so does the
+  advance recovery; an advance typed in the payroll is refused when the settlement
+  replaces the month, and deducted from the salary when it is paid on top of it (HR,
+  Dec 2026). A later payroll does not pay the days the settlement paid
+  (:func:`settled_employees`);
 * the slip's totals include it, so the bank file, the ledger and the declarations do;
 * submitting the slip moves the settlement to In Payroll and sets the employee's
   relieving date; the employee becomes Left once the termination date has passed (until

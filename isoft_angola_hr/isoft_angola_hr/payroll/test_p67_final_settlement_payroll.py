@@ -206,6 +206,51 @@ class TestPaidByThePayroll(SettlementPayrollFixture):
 			settlement_pay.close_departed()
 		self.assertEqual(self.employee_state(), ("Left", getdate(doc.termination_date)))
 
+	def test_an_advance_is_deducted_from_the_salary_when_the_settlement_is_paid_on_top(self):
+		"""HR, December 2026: an advance could not be entered for an employee with a final
+		settlement. Paid on top of a normal month's salary (ADD), the advance comes off
+		that salary; the settlement's own net is unchanged."""
+		doc = self.add_mode_settlement()
+		without = [r for r in api.payroll_preview(self.company, self.start, self.end)
+		           if r["employee"] == self.employee.name][0]
+		inputs = frappe.as_json({self.employee.name: {"overtime_hours": 0, "adiantamento": 15000}})
+		mine = [r for r in api.payroll_preview(self.company, self.start, self.end, inputs=inputs)
+		        if r["employee"] == self.employee.name][0]
+		self.assertEqual(mine["settlement"]["mode"], settlement_pay.ADD)
+		self.assertEqual(mine["adiantamento"], 15000)
+		self.assertEqual(flt(without["net_pay"] - mine["net_pay"], 2), 15000)
+		self.assertEqual(mine["settlement_net"], flt(doc.net_payable, 2))
+
+		entry = self.make_entry(employees=[{
+			"employee": self.employee.name, "employee_name": self.employee.employee_name,
+			"salary_profile": self.profile.name, "adiantamento": 15000}])
+		frappe.set_user(self.users["officer"])
+		entry.create_salary_slips()
+		frappe.set_user("Administrator")
+		slip = self.slip_of(entry)
+		ded = {d.abbr: flt(d.amount) for d in slip.deductions if flt(d.amount)}
+		self.assertEqual(ded.get("ADT"), 15000)
+		self.assertEqual(flt(slip.fs_net, 2), flt(doc.net_payable, 2))
+		self.assertEqual(flt(slip.net_pay, 2), flt(mine["net_pay"], 2))
+
+	def test_an_advance_is_still_refused_when_the_settlement_replaces_the_month(self):
+		self.new_settlement()
+		inputs = frappe.as_json({self.employee.name: {"overtime_hours": 0, "adiantamento": 15000}})
+		mine = [r for r in api.payroll_preview(self.company, self.start, self.end, inputs=inputs)
+		        if r["employee"] == self.employee.name][0]
+		self.assertEqual(mine["settlement"]["mode"], settlement_pay.REPLACE)
+		self.assertEqual(flt(mine["adiantamento"]), 0, "nothing typed counts in REPLACE mode")
+		entry = self.make_entry(employees=[{
+			"employee": self.employee.name, "employee_name": self.employee.employee_name,
+			"salary_profile": self.profile.name, "adiantamento": 15000}])
+		frappe.set_user(self.users["officer"])
+		try:
+			with self.assertRaisesRegex(frappe.ValidationError, "Clear"):
+				entry.create_salary_slips()
+		finally:
+			frappe.set_user("Administrator")
+		frappe.clear_messages()
+
 	def test_salary_days_starting_inside_the_period_are_refused(self):
 		self.new_settlement(salary_period_start=add_days(self.start, 5))
 		with self.assertRaises(settlement_pay.SettlementNotPayable):

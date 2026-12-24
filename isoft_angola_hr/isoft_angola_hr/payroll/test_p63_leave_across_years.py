@@ -201,3 +201,30 @@ class TestLeaveAcrossYears(FrappeTestCase):
 		from isoft_angola_hr.isoft_angola_hr.leave_application_override import IsoftLeaveApplication
 
 		self.assertIsInstance(frappe.new_doc("Leave Application"), IsoftLeaveApplication)
+
+	# ------------------------------------------------------------------ #
+	# A draft allocation (HR, December 2026: HR-LAL-2026-00024-1 was amended in the Desk
+	# form to run to 31-03-2027 and only saved). It gives no balance, so the request was
+	# refused with "Application period cannot be outside leave allocation period"; the
+	# console now lists it as Draft and can submit it.
+	def test_a_draft_allocation_is_listed_as_draft_and_submitted_from_the_console(self):
+		draft = frappe.get_doc({
+			"doctype": "Leave Allocation", "employee": self.employee, "leave_type": self.leave_type,
+			"from_date": "2026-01-01", "to_date": "2027-03-31", "new_leaves_allocated": 22,
+		}).insert(ignore_permissions=True)
+		listed = {r.name: r for r in api.list_leave_allocations(employee=self.employee)}
+		self.assertEqual(listed[draft.name].docstatus, 0, "the console sees it as a draft")
+
+		frappe.db.savepoint("ahr_draft_alloc")
+		with self.assertRaisesRegex(frappe.ValidationError, "outside leave allocation period"):
+			self.request("2027-01-04", "2027-02-02")
+		frappe.db.rollback(save_point="ahr_draft_alloc")
+		frappe.clear_messages()
+
+		api.submit_leave_allocation(draft.name)
+		self.assertEqual(frappe.db.get_value("Leave Allocation", draft.name, "docstatus"), 1)
+		name = self.request("2027-01-04", "2027-02-02")
+		self.assertEqual(frappe.db.get_value("Leave Application", name, "total_leave_days"), 22)
+
+		with self.assertRaisesRegex(frappe.ValidationError, "is not a draft"):
+			api.submit_leave_allocation(draft.name)

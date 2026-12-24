@@ -441,10 +441,15 @@ class IsoftSalarySlip(Document):
 		name = settlement_pay.for_slip(self)
 		if not name:
 			return None
-		typed = [label for field, label in (
-			("productivity_bonus", _("Bonus")), ("overtime_hours", _("Overtime")),
-			("adiantamento", _("Advance")), ("subsidio_ferias", _("Férias")),
-			("subsidio_natal", _("Natal"))) if flt(self.get(field))]
+		mode = settlement_pay.pay_mode(name, self.start_date, self.end_date)
+		locked = [("productivity_bonus", _("Bonus")), ("overtime_hours", _("Overtime")),
+		          ("subsidio_ferias", _("Férias")), ("subsidio_natal", _("Natal"))]
+		if mode == settlement_pay.REPLACE:
+			# the month itself is the settlement's; an advance paid on top of a normal
+			# month's salary (ADD) is deducted from that salary like anyone else's
+			# (HR, December 2026)
+			locked.append(("adiantamento", _("Advance")))
+		typed = [label for field, label in locked if flt(self.get(field))]
 		if typed:
 			frappe.throw(
 				_("The month of {0} is paid by final settlement {1}, which already includes the "
@@ -452,7 +457,6 @@ class IsoftSalarySlip(Document):
 				  "{2} on this employee.").format(frappe.bold(self.employee_name or self.employee),
 				                                  name, ", ".join(typed)),
 				title=_("Paid by Final Settlement"))
-		mode = settlement_pay.pay_mode(name, self.start_date, self.end_date)
 		if not self.is_new() and frappe.db.get_value(
 				settlement_pay.DOCTYPE, name, "salary_slip") == self.name:
 			return dict(settlement_pay.from_slip(self, name), mode=mode)

@@ -2263,6 +2263,8 @@ class AngolaHR {
 			{ key: "period", label: "Period", render: (_, r) => `${this.d(r.from_date)} → ${this.d(r.to_date)}` },
 			{ key: "total_leaves_allocated", label: "Allocated", num: true },
 			{ key: "carry_forward", label: "Carry Fwd", render: (v) => (v ? __("Yes") : "—") },
+			// a draft gives no balance until it is submitted, so it must stand out
+			{ key: "docstatus", label: "Status", render: (v) => this.statusBadge(cint(v)) },
 		];
 		let empCtrl = null;
 		const load = () => {
@@ -2374,10 +2376,18 @@ class AngolaHR {
 			<div><b>${__("Leave Type")}:</b> ${esc(a.leave_type || "")}</div>
 			<div><b>${__("Period")}:</b> ${this.d(a.from_date)} → ${this.d(a.to_date)}</div>
 			<div><b>${__("Allocated")}:</b> ${flt(a.total_leaves_allocated)}</div>
-			<div><b>${__("Carry Forward")}:</b> ${a.carry_forward ? __("Yes") : "—"}</div></div>`;
+			<div><b>${__("Carry Forward")}:</b> ${a.carry_forward ? __("Yes") : "—"}</div>
+			<div><b>${__("Status")}:</b> ${this.statusBadge(cint(a.docstatus))}</div></div>`;
+		const draft = cint(a.docstatus) === 0;
 		const d = new frappe.ui.Dialog({ title: a.name, size: "large" });
 		$(d.body).html(this.panel(__("Leave Allocation"), info) +
-			`<div class="ahr-doc-actions"><button class="btn btn-xs btn-danger al-delete">${__("Delete")}</button></div>`);
+			(draft ? `<div class="ahr-note">${__("This allocation is a draft: it gives no balance and leave cannot be requested against it until it is submitted.")}</div>` : "") +
+			`<div class="ahr-doc-actions">${draft ? `<button class="btn btn-xs btn-primary al-submit">${__("Submit")}</button> ` : ""}<button class="btn btn-xs btn-danger al-delete">${__("Delete")}</button></div>`);
+		$(d.body).find(".al-submit").on("click", () =>
+			frappe.confirm(__("Submit this allocation? The employee can then request leave against it."), () =>
+				this.call("submit_leave_allocation", { name: a.name })
+					.then(() => { d.hide(); frappe.show_alert({ message: __("Allocation submitted"), indicator: "green" }); this.go("allocations"); })
+					.catch(() => {})));
 		$(d.body).find(".al-delete").on("click", () =>
 			frappe.confirm(__("Delete this allocation?"), () =>
 				this.call("delete_leave_allocation", { name: a.name })
@@ -4858,11 +4868,14 @@ class AngolaHR {
 		const count = rows.filter(included).length;
 
 		// An approved final settlement pays the month instead of the salary
-		// (services/settlement_pay.py): nothing is typed for that employee.
+		// (services/settlement_pay.py): nothing is typed for that employee. Paid on top
+		// of a normal month's salary ("add"), an advance can still be deducted from it.
 		const FS_LOCKED = ["vacation", "christmas", "overtime_amount", "productivity_bonus", "adiantamento"];
+		const fsLocked = (r, key) => !!r.settlement && FS_LOCKED.includes(key)
+			&& !(key === "adiantamento" && r.settlement.mode === "add");
 		const cellHtml = (r, c) => {
 			const m = (v) => this.money(v);
-			if (r.settlement && FS_LOCKED.includes(c.key)) {
+			if (fsLocked(r, c.key)) {
 				return `<span class="text-muted" title="${esc(__("Paid by the final settlement"))}">—</span>`;
 			}
 			switch (c.key) {
