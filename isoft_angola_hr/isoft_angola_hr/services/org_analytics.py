@@ -245,7 +245,13 @@ def headcount_trend(company=None, months=12, department=None):
 	"""Month-end headcount, joiners and leavers for the last ``months`` months."""
 	perms.require(perms.EMPLOYEE_READ)
 	months = max(1, min(cint(months) or 12, 60))
-	conditions, values = ["1=1"], []
+	# Headcount is rebuilt from joining and relieving dates, so an employee who
+	# is Inactive (suspended, never relieved) would otherwise count as present
+	# every month and "today" would read 109 while every other screen says 85.
+	# They are not on the payroll and have no leaving date, so they are left
+	# out of the population altogether. Left employees keep their relieving
+	# date and are counted as leavers in the month they went.
+	conditions, values = ["status != 'Inactive'"], []
 	if company:
 		conditions.append("company = %s")
 		values.append(company)
