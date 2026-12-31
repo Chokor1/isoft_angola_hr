@@ -29,6 +29,7 @@ from isoft_angola_hr.isoft_angola_hr.services import settlement_pay
 from isoft_angola_hr.isoft_angola_hr.services import payroll_approval as approval
 from isoft_angola_hr.isoft_angola_hr.services import permissions as perms
 from isoft_angola_hr.isoft_angola_hr.services import angola_labour_law as law
+from isoft_angola_hr.isoft_angola_hr.services import leave_year
 
 HR_ROLES = {"HR Manager"}
 
@@ -661,11 +662,30 @@ def delete_leave_type(name):
 	return True
 
 
+@frappe.whitelist()
+def allocation_defaults(leave_type=None):
+	"""What New Allocation / Bulk Allocate open with: the vacation type, the calendar year
+	(next year's in December), 22 days, carry forward when the type allows it."""
+	_guard()
+	return leave_year.allocation_defaults(leave_type or None)
+
+
+@frappe.whitelist()
+def bulk_allocation_rows(leave_type, from_date, to_date, company=None):
+	"""Active employees for Bulk Allocate with their days (last allocation's, else the
+	default) and any allocation that already overlaps the period."""
+	_guard()
+	return leave_year.bulk_rows(leave_type, from_date, to_date, company)
+
+
 @frappe.whitelist(methods=["POST"])
-def bulk_allocate_leave(leave_type, from_date, to_date, new_leaves_allocated,
+def bulk_allocate_leave(leave_type, from_date, to_date, new_leaves_allocated=None,
                         carry_forward=0, employees=None, company=None):
-	"""Allocate the same leave entitlement to many employees at once. Skips employees who
-	already have an allocation for this leave type overlapping the period."""
+	"""Allocate leave to many employees at once. Skips employees who already have an
+	allocation for this leave type overlapping the period.
+
+	``employees`` is a list of employee ids, or of {"employee", "days"} rows when each one
+	gets their own number of days; ``new_leaves_allocated`` is the days for rows without."""
 	_guard()
 	sel = _json_arg(employees, "employees")
 	if sel:
@@ -677,7 +697,13 @@ def bulk_allocate_leave(leave_type, from_date, to_date, new_leaves_allocated,
 		emps = frappe.get_all("Employee", filters=f, pluck="name")
 	frm, to = getdate(from_date), getdate(to_date)
 	created, skipped, errors = 0, 0, []
-	for emp in emps:
+	for row in emps:
+		emp = row.get("employee") if isinstance(row, dict) else row
+		days = flt(row.get("days")) if isinstance(row, dict) and row.get("days") not in (None, "") \
+			else flt(new_leaves_allocated)
+		if days <= 0:
+			errors.append(_("{0}: no days to allocate").format(emp))
+			continue
 		exists = frappe.db.sql(
 			"""select name from `tabLeave Allocation`
 			where employee=%s and leave_type=%s and docstatus<2
@@ -691,7 +717,7 @@ def bulk_allocate_leave(leave_type, from_date, to_date, new_leaves_allocated,
 			doc = frappe.new_doc("Leave Allocation")
 			doc.update({
 				"employee": emp, "leave_type": leave_type, "from_date": frm, "to_date": to,
-				"new_leaves_allocated": flt(new_leaves_allocated), "carry_forward": cint(carry_forward),
+				"new_leaves_allocated": days, "carry_forward": cint(carry_forward),
 				"company": frappe.db.get_value("Employee", emp, "company"),
 			})
 			doc.insert(ignore_permissions=True)

@@ -2292,80 +2292,139 @@ class AngolaHR {
 	}
 
 	bulkAllocateDialog() {
-		const yr = new Date().getFullYear();
-		this.call("list_employees", { company: this.state.company }).then((emps) => {
+		// Opens ready for the year: vacation type, 01-01 → 31-12 (next year's in December), each
+		// employee's days from their last allocation (22 for a newcomer), carry forward on.
+		this.call("allocation_defaults", {}).then((def) => {
 			const esc = frappe.utils.escape_html;
 			const d = new frappe.ui.Dialog({ title: __("Bulk Leave Allocation"), size: "extra-large" });
-			const rows = (emps || []).map((e) => `
-				<tr data-emp="${esc(e.name)}" data-search="${esc(((e.employee_name || "") + " " + e.name).toLowerCase())}">
-					<td class="pv-c"><input type="checkbox" class="ba-sel" checked></td>
-					<td>${esc(e.employee_name || e.name)}<div class="pv-sub">${esc(e.designation || "")}</div></td>
-				</tr>`).join("");
 			$(d.body).html(`
 				<div class="ba-head">
 					<div class="ahr-form-grid">
 						<div class="ahr-field"><label>${__("Leave Type")}</label><div class="ba-lt"></div></div>
-						<div class="ahr-field"><label>${__("Days Allocated")}</label><input type="number" class="ba-days form-control"></div>
-						<div class="ahr-field"><label>${__("From Date")}</label><input type="date" class="ba-from form-control" value="${yr}-01-01"></div>
-						<div class="ahr-field"><label>${__("To Date")}</label><input type="date" class="ba-to form-control" value="${yr}-12-31"></div>
+						<div class="ahr-field"><label>${__("Days for everyone ticked")}</label><input type="number" class="ba-days form-control" placeholder="${__("Each row keeps its own days")}"></div>
+						<div class="ahr-field"><label>${__("From Date")}</label><input type="date" class="ba-from form-control" value="${esc(def.from_date)}"></div>
+						<div class="ahr-field"><label>${__("To Date")}</label><input type="date" class="ba-to form-control" value="${esc(def.to_date)}"></div>
 					</div>
-					<label style="display:block;margin:8px 0;"><input type="checkbox" class="ba-cf"> ${__("Carry Forward")}</label>
+					<label style="display:block;margin:8px 0 2px;"><input type="checkbox" class="ba-cf"> ${__("Carry Forward")}</label>
+					<div class="text-muted small ba-cf-note" style="margin-bottom:8px;"></div>
 					<input type="text" class="form-control input-sm ba-search" placeholder="${__("Search employee...")}" style="max-width:320px;margin:6px 0;">
-					<div class="text-muted small" style="margin-bottom:6px;">${__("Ticked employees will each get this allocation (existing ones are skipped).")}</div>
+					<div class="text-muted small ba-meta" style="margin-bottom:6px;"></div>
 				</div>
-				<div class="pv-scroll"><table class="ahr-table"><thead><tr>
-					<th class="pv-c"><input type="checkbox" class="ba-all" checked></th><th>${__("Employee")}</th>
-				</tr></thead><tbody>${rows}</tbody></table></div>`);
+				<div class="pv-scroll ba-rows"></div>`);
 			const ltCtrl = frappe.ui.form.make_control({
 				df: { fieldtype: "Link", options: "Leave Type", placeholder: __("Leave Type") },
 				parent: $(d.body).find(".ba-lt")[0], render_input: true, only_input: true,
 			});
-			$(d.body).find(".ba-all").on("change", (e) => $(d.body).find(".ba-sel").prop("checked", e.currentTarget.checked));
-			$(d.body).find(".ba-search").on("input", (e) => {
-				const q = (e.currentTarget.value || "").toLowerCase().trim();
-				$(d.body).find("tbody tr").each((_, tr) => $(tr).toggle(!q || ($(tr).attr("data-search") || "").indexOf(q) !== -1));
+			const $cf = $(d.body).find(".ba-cf");
+			const setCarry = (info) => {
+				// ERPNext refuses carry forward on a Leave Type that does not allow it
+				$cf.prop("disabled", !info.is_carry_forward).prop("checked", !!info.is_carry_forward);
+				$(d.body).find(".ba-cf-note").text(!info.leave_type ? "" : info.is_carry_forward
+					? (info.expire_days
+						? __("Days not used last year are added to each allocation and expire after {0} days (31 March).", [info.expire_days])
+						: __("Days not used last year are added to each allocation."))
+					: __("This leave type does not carry unused days forward."));
+			};
+			const loadRows = () => {
+				const lt = ltCtrl.get_value();
+				const $rows = $(d.body).find(".ba-rows");
+				if (!lt) { $rows.html(`<div class="ahr-empty">${__("Pick a Leave Type")}</div>`); return; }
+				$rows.html(`<div class="ahr-empty"><i class="fa fa-spinner fa-spin"></i> ${__("Loading")}…</div>`);
+				Promise.all([
+					this.call("allocation_defaults", { leave_type: lt }),
+					this.call("bulk_allocation_rows", {
+						leave_type: lt, from_date: $(d.body).find(".ba-from").val(),
+						to_date: $(d.body).find(".ba-to").val(), company: this.state.company,
+					}),
+				]).then(([info, emps]) => {
+					setCarry(info);
+					const open = (emps || []).filter((e) => !e.existing).length;
+					$(d.body).find(".ba-meta").text(
+						__("{0} employees still need an allocation for this period; the {1} who already have one are skipped.",
+							[open, (emps || []).length - open]));
+					$rows.html(`<table class="ahr-table"><thead><tr>
+						<th class="pv-c"><input type="checkbox" class="ba-all" checked></th>
+						<th>${__("Employee")}</th><th style="width:120px;">${__("Days")}</th><th style="width:220px;">${__("Status")}</th>
+					</tr></thead><tbody>${(emps || []).map((e) => `
+						<tr data-emp="${esc(e.name)}" data-search="${esc(((e.employee_name || "") + " " + e.name).toLowerCase())}">
+							<td class="pv-c"><input type="checkbox" class="ba-sel" ${e.existing ? "disabled" : "checked"}></td>
+							<td>${esc(e.employee_name || e.name)}<div class="pv-sub">${esc(e.designation || "")}</div></td>
+							<td><input type="number" class="form-control input-sm ba-row-days" value="${e.days == null ? "" : flt(e.days)}" ${e.existing ? "disabled" : ""}></td>
+							<td>${e.existing ? `<span class="text-muted small">${__("Already allocated")} · ${esc(e.existing)}</span>` : ""}</td>
+						</tr>`).join("")}</tbody></table>`);
+					$rows.find(".ba-all").on("change", (ev) => $rows.find(".ba-sel:not(:disabled)").prop("checked", ev.currentTarget.checked));
+					$(d.body).find(".ba-search").trigger("input");
+				}).catch(() => $rows.html(""));
+			};
+			setCarry(def);
+			ltCtrl.$input.on("change awesomplete-selectcomplete", () => setTimeout(loadRows, 50));
+			$(d.body).find(".ba-from, .ba-to").on("change", loadRows);
+			$(d.body).find(".ba-days").on("input", (ev) => {
+				const v = ev.currentTarget.value;
+				if (v !== "") $(d.body).find("tr").has(".ba-sel:checked").find(".ba-row-days").val(v);
+			});
+			$(d.body).find(".ba-search").on("input", () => {
+				const q = ($(d.body).find(".ba-search").val() || "").toLowerCase().trim();
+				$(d.body).find(".ba-rows tbody tr").each((_, tr) => $(tr).toggle(!q || ($(tr).attr("data-search") || "").indexOf(q) !== -1));
 			});
 			d.set_primary_action(__("Allocate to selected"), () => {
 				const lt = ltCtrl.get_value();
-				const days = flt($(d.body).find(".ba-days").val());
 				if (!lt) return frappe.msgprint(__("Pick a Leave Type"));
-				if (!days) return frappe.msgprint(__("Enter the days to allocate"));
-				const chosen = $(d.body).find(".ba-sel:checked").map((_, c) => $(c).closest("tr").data("emp")).get();
+				const chosen = $(d.body).find(".ba-sel:checked").map((_, c) => {
+					const $tr = $(c).closest("tr");
+					return { employee: $tr.attr("data-emp"), days: flt($tr.find(".ba-row-days").val()) };
+				}).get();
 				if (!chosen.length) return frappe.msgprint(__("Select at least one employee"));
+				if (chosen.some((r) => !r.days)) return frappe.msgprint(__("Enter the days to allocate for every ticked employee"));
 				frappe.dom.freeze(__("Allocating..."));
 				this.call("bulk_allocate_leave", {
 					leave_type: lt, from_date: $(d.body).find(".ba-from").val(), to_date: $(d.body).find(".ba-to").val(),
-					new_leaves_allocated: days, carry_forward: $(d.body).find(".ba-cf").is(":checked") ? 1 : 0,
+					carry_forward: $cf.is(":checked") ? 1 : 0,
 					employees: JSON.stringify(chosen), company: this.state.company,
 				}).then((res) => { frappe.dom.unfreeze(); this._bulkResult(__("Allocations"), res); d.hide(); this.go("allocations"); })
 				  .catch(() => frappe.dom.unfreeze());
 			});
 			d.show();
+			// a Link control holds its value only once it has validated it
+			Promise.resolve(def.leave_type ? ltCtrl.set_value(def.leave_type) : null).then(loadRows);
 		});
 	}
 
 	newAllocation() {
-		const yr = new Date().getFullYear();
-		const d = new frappe.ui.Dialog({
-			title: __("New Leave Allocation"),
-			fields: [
-				{ fieldname: "employee", label: __("Employee"), fieldtype: "Link", options: "Employee", reqd: 1 },
-				{ fieldname: "leave_type", label: __("Leave Type"), fieldtype: "Link", options: "Leave Type", reqd: 1 },
-				{ fieldtype: "Column Break" },
-				{ fieldname: "from_date", label: __("From Date"), fieldtype: "Date", reqd: 1, default: `${yr}-01-01` },
-				{ fieldname: "to_date", label: __("To Date"), fieldtype: "Date", reqd: 1, default: `${yr}-12-31` },
-				{ fieldtype: "Section Break" },
-				{ fieldname: "new_leaves_allocated", label: __("Days Allocated"), fieldtype: "Float", reqd: 1 },
-				{ fieldname: "carry_forward", label: __("Carry Forward"), fieldtype: "Check" },
-			],
-			primary_action_label: __("Allocate"),
-			primary_action: (v) => {
-				this.call("create_leave_allocation", { data: JSON.stringify(v) })
-					.then(() => { d.hide(); frappe.show_alert({ message: __("Leave allocated"), indicator: "green" }); this.go("allocations"); })
-					.catch(() => {});
-			},
+		this.call("allocation_defaults", {}).then((def) => {
+			const d = new frappe.ui.Dialog({
+				title: __("New Leave Allocation"),
+				fields: [
+					{ fieldname: "employee", label: __("Employee"), fieldtype: "Link", options: "Employee", reqd: 1 },
+					{ fieldname: "leave_type", label: __("Leave Type"), fieldtype: "Link", options: "Leave Type", reqd: 1,
+					  default: def.leave_type || "",
+					  onchange: () => {
+						const lt = d.get_value("leave_type");
+						if (!lt) return;
+						this.call("allocation_defaults", { leave_type: lt }).then((info) => {
+							d.set_df_property("carry_forward", "read_only", info.is_carry_forward ? 0 : 1);
+							d.set_value("carry_forward", info.is_carry_forward ? 1 : 0);
+						});
+					  } },
+					{ fieldtype: "Column Break" },
+					{ fieldname: "from_date", label: __("From Date"), fieldtype: "Date", reqd: 1, default: def.from_date },
+					{ fieldname: "to_date", label: __("To Date"), fieldtype: "Date", reqd: 1, default: def.to_date },
+					{ fieldtype: "Section Break" },
+					{ fieldname: "new_leaves_allocated", label: __("Days Allocated"), fieldtype: "Float", reqd: 1,
+					  default: def.days || "" },
+					{ fieldname: "carry_forward", label: __("Carry Forward"), fieldtype: "Check",
+					  default: def.is_carry_forward ? 1 : 0, read_only: def.is_carry_forward ? 0 : 1,
+					  description: def.is_carry_forward ? __("Adds the days not used in the previous allocation.") : "" },
+				],
+				primary_action_label: __("Allocate"),
+				primary_action: (v) => {
+					this.call("create_leave_allocation", { data: JSON.stringify(v) })
+						.then(() => { d.hide(); frappe.show_alert({ message: __("Leave allocated"), indicator: "green" }); this.go("allocations"); })
+						.catch(() => {});
+				},
+			});
+			d.show();
 		});
-		d.show();
 	}
 
 	openAllocation(a) {

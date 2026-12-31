@@ -3245,3 +3245,14 @@ Allocation submitted,Atribuição submetida
 This allocation is a draft: it gives no balance and leave cannot be requested against it until it is submitted.,"Esta atribuição é um rascunho: não dá saldo e não se pode pedir licença contra ela até ser submetida."
 Submit this allocation? The employee can then request leave against it.,Submeter esta atribuição? O colaborador poderá então pedir licença contra ela.
 Leave Allocation {0} is not a draft.,A Atribuição de Licença {0} não é um rascunho.
+Days for everyone ticked,Dias para todos os selecionados
+Each row keeps its own days,Cada linha mantém os seus dias
+Days not used last year are added to each allocation and expire after {0} days (31 March).,Os dias não gozados no ano anterior são somados a cada atribuição e caducam ao fim de {0} dias (31 de Março).
+Days not used last year are added to each allocation.,Os dias não gozados no ano anterior são somados a cada atribuição.
+This leave type does not carry unused days forward.,Este tipo de licença não transita os dias não gozados.
+{0} employees still need an allocation for this period; the {1} who already have one are skipped.,{0} colaboradores ainda precisam de atribuição para este período; os {1} que já a têm são ignorados.
+Already allocated,Já atribuído
+Enter the days to allocate for every ticked employee,Indique os dias a atribuir a cada colaborador selecionado
+Adds the days not used in the previous allocation.,Soma os dias não gozados na atribuição anterior.
+{0}: no days to allocate,{0}: sem dias a atribuir
+"End date moved from {0} to {1}: vacation is now allocated per calendar year, and the days not used by 31-12 carry into the next year's allocation until 31 March.","Data de fim alterada de {0} para {1}: as férias passam a ser atribuídas por ano civil, e os dias não gozados até 31-12 transitam para a atribuição do ano seguinte até 31 de Março."
